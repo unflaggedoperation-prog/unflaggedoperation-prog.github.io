@@ -33,8 +33,10 @@
     var ua = navigator.userActivation;
     return ua ? ua.isActive : true;
   }
-  function armGuard() {
-    if (exiting || !tapFresh()) return;
+  function armGuard(force) {
+    // A back that already used an entry must put one back even without a fresh tap, or the next
+    // quick back escapes the page and the app disappears to the background.
+    if (exiting || (!(force === true) && !tapFresh())) return;
     try {
       for (var n = guardLevel(); n < GUARDS; n++) history.pushState({ uoNav: n + 1 }, '');
       if (guardLevel() > 0) navGuard = true;
@@ -78,8 +80,8 @@
       watcher = new window.CloseWatcher();
       watcher.onclose = function () {
         watcher = null;
-        phoneBack();
         armWatcher();
+        phoneBack();
       };
     } catch (e) { watcher = null; }
   }
@@ -149,7 +151,7 @@
     // Only a return after «خروج» needs the frame loaded again. Reloading on an ordinary back made a
     // fresh frame entry, so the next back slipped into Google's empty page instead of the app.
     var wasExiting = exiting;
-    reopenState(wasExiting && Boolean(event && event.persisted));
+    if (wasExiting) reopenState(Boolean(event && event.persisted));
     if (appLastSeen) probeAlive();
   });
   document.addEventListener('visibilitychange', function () {
@@ -509,9 +511,10 @@
   }
   window.addEventListener('popstate', function () {
     if (!navGuard || exiting) return;
-    // One of our guards was used up: each one is one back in the app. It is put back only while a
-    // tap is still fresh (otherwise on the next tap), never without one.
-    armGuard();
+    // One of our guards was used up: each one is one back in the app. Put one back now even if the
+    // tap is no longer fresh, or a second quick back leaves the page and hides the running app.
+    armGuard(true);
+    navGuard = guardLevel() > 0;
     phoneBack();
   });
 
