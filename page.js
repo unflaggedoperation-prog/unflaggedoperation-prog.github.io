@@ -12,6 +12,10 @@
   var appOrigin = null;
   var viewerOpen = false;
   var navGuard = false; // our entries are on top of the history while the app is in the frame
+  var appLastSeen = 0; // last word from the app; silence after a back means a dead/empty frame
+  var backTimer = null; // a back the app has not answered
+  var pingTimer = null; // a "are you still there?" sent on a return to this page
+  var recoveredAt = 0; // one reload per stretch, so a frame that fails on load cannot spin forever
   // A few entries of ours on top, so even several fast swipes in a row land on one of them and
   // never reach the frame's own history (that is what loaded for long, then went white).
   var GUARDS = 3;
@@ -39,6 +43,8 @@
   var exiting = false;   // «خروج» was chosen: no more guards, let the browser leave
   var pendingBack = false; // a back that came before the app was ready
   var appSrc = frame ? frame.getAttribute('src') : '';
+  var bootNode = document.getElementById('boot');
+  var bootHtml = bootNode ? bootNode.outerHTML : ''; // kept so a recovery can show the boot screen again
   // A tap on this page itself (the boot screen, the notification ask) arms the guards too.
   window.addEventListener('pointerdown', armGuard, true);
   window.addEventListener('keydown', armGuard, true);
@@ -80,14 +86,59 @@
       try { frame.src = appSrc; } catch (e) { /* no frame here */ }
     }
   }
+
+  // Two ways a phone still lands on white: a back that Chrome took past our guard into Google's
+  // empty frame, and a cached page whose frame was left unloaded. In both cases the app cannot
+  // answer. Ask it first; if it stays silent, load it again. This is the last resort, not the
+  // normal back path: the app still handles every back it can answer.
+  function appSpoke() {
+    appLastSeen = Date.now();
+    if (backTimer) { clearTimeout(backTimer); backTimer = null; }
+    if (pingTimer) { clearTimeout(pingTimer); pingTimer = null; }
+  }
+  function recover() {
+    if (exiting || !frame) return;
+    var now = Date.now();
+    if (now - recoveredAt < 8000) return;
+    recoveredAt = now;
+    appLastSeen = 0;
+    pendingBack = false;
+    viewerOpen = false;
+    appWindow = null;
+    if (backTimer) { clearTimeout(backTimer); backTimer = null; }
+    if (pingTimer) { clearTimeout(pingTimer); pingTimer = null; }
+    if (!document.getElementById('boot') && bootHtml) {
+      var holder = document.createElement('div');
+      holder.innerHTML = bootHtml;
+      document.body.appendChild(holder.firstChild);
+    }
+    try { frame.src = appSrc + (appSrc.indexOf('?') >= 0 ? '&' : '?') + 'uo=' + now; } catch (e) { /* no frame here */ }
+  }
+  function armBackWatch() {
+    if (!appLastSeen || !appWindow) return; // still starting: the boot screen is up already
+    if (backTimer) clearTimeout(backTimer);
+    backTimer = setTimeout(function () { backTimer = null; recover(); }, 1800);
+  }
+  function probeAlive() {
+    if (exiting || !frame) return;
+    if (!appWindow || !appOrigin) return recover();
+    if (pingTimer) clearTimeout(pingTimer);
+    pingTimer = setTimeout(function () { pingTimer = null; recover(); }, 1800);
+    // The app sits inside Google's frame, deeper than our iframe: use the window that spoke last.
+    try { appWindow.postMessage({ uo: 1, type: 'ping' }, appOrigin); }
+    catch (e) { recover(); }
+  }
   window.addEventListener('pageshow', function (event) {
     // Only a return after «خروج» needs the frame loaded again. Reloading on an ordinary back made a
     // fresh frame entry, so the next back slipped into Google's empty page instead of the app.
     var wasExiting = exiting;
     reopenState(wasExiting && Boolean(event && event.persisted));
+    if (appLastSeen) probeAlive();
   });
   document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'visible' && exiting) reopenState(true);
+    if (document.visibilityState !== 'visible') return;
+    if (exiting) reopenState(true);
+    if (appLastSeen) probeAlive();
   });
 
   // One lasting id for this phone, so two phones of the same model both keep getting notifications.
@@ -337,10 +388,16 @@
     if (!data || data.uo !== 1 || typeof data.type !== 'string') return;
     appWindow = event.source;
     appOrigin = event.origin;
+    appSpoke();
     switch (data.type) {
       // A tap in the app: the tap is fresh here too, so the guards can go in now.
       case 'tap':
         armGuard();
+        break;
+      // Answer to our "still there?" check on a return: appSpoke() above already cleared the timer.
+      // A frame whose JavaScript is alive but whose screen has vanished is a white screen too.
+      case 'pong':
+        if (data.alive === false) recover();
         break;
       case 'hello':
         hideBoot();
@@ -425,6 +482,7 @@
   function phoneBack() {
     viewerOpen = false;
     if (!appWindow) { pendingBack = true; return; }
+    armBackWatch();
     send({ type: 'back' });
   }
   window.addEventListener('popstate', function () {
