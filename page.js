@@ -15,6 +15,7 @@
   var appLastSeen = 0; // last word from the app; silence after a back means a dead/empty frame
   var backTimer = null; // a back the app has not answered
   var pingTimer = null; // a "are you still there?" sent on a return to this page
+  var loadTimer = null; // a frame load with no hello afterwards: Google's back went into an empty page
   var recoveredAt = 0; // one reload per stretch, so a frame that fails on load cannot spin forever
   // A few entries of ours on top, so even several fast swipes in a row land on one of them and
   // never reach the frame's own history (that is what loaded for long, then went white).
@@ -45,6 +46,24 @@
   var appSrc = frame ? frame.getAttribute('src') : '';
   var bootNode = document.getElementById('boot');
   var bootHtml = bootNode ? bootNode.outerHTML : ''; // kept so a recovery can show the boot screen again
+  function showBoot() {
+    if (!bootHtml || document.getElementById('boot')) return;
+    var holder = document.createElement('div');
+    holder.innerHTML = bootHtml;
+    document.body.appendChild(holder.firstChild);
+  }
+  // A back that Chrome takes into the frame's own history loads an empty Google page. That pop does
+  // not reach this page, so watch the frame itself: no hello after a load means it is not the app.
+  function onFrameLoad() {
+    if (exiting) return;
+    showBoot();
+    appWindow = null;
+    appOrigin = null;
+    appLastSeen = 0;
+    if (loadTimer) clearTimeout(loadTimer);
+    loadTimer = setTimeout(function () { loadTimer = null; if (!exiting && !appLastSeen) recover(); }, 12000);
+  }
+  if (frame) frame.addEventListener('load', onFrameLoad);
   // A tap on this page itself (the boot screen, the notification ask) arms the guards too.
   window.addEventListener('pointerdown', armGuard, true);
   window.addEventListener('keydown', armGuard, true);
@@ -95,11 +114,12 @@
     appLastSeen = Date.now();
     if (backTimer) { clearTimeout(backTimer); backTimer = null; }
     if (pingTimer) { clearTimeout(pingTimer); pingTimer = null; }
+    if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; }
   }
   function recover() {
     if (exiting || !frame) return;
     var now = Date.now();
-    if (now - recoveredAt < 8000) return;
+    if (now - recoveredAt < 12000) return;
     recoveredAt = now;
     appLastSeen = 0;
     pendingBack = false;
@@ -107,11 +127,8 @@
     appWindow = null;
     if (backTimer) { clearTimeout(backTimer); backTimer = null; }
     if (pingTimer) { clearTimeout(pingTimer); pingTimer = null; }
-    if (!document.getElementById('boot') && bootHtml) {
-      var holder = document.createElement('div');
-      holder.innerHTML = bootHtml;
-      document.body.appendChild(holder.firstChild);
-    }
+    if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; }
+    showBoot();
     try { frame.src = appSrc + (appSrc.indexOf('?') >= 0 ? '&' : '?') + 'uo=' + now; } catch (e) { /* no frame here */ }
   }
   function armBackWatch() {
@@ -123,7 +140,7 @@
     if (exiting || !frame) return;
     if (!appWindow || !appOrigin) return recover();
     if (pingTimer) clearTimeout(pingTimer);
-    pingTimer = setTimeout(function () { pingTimer = null; recover(); }, 1800);
+    pingTimer = setTimeout(function () { pingTimer = null; recover(); }, 2200);
     // The app sits inside Google's frame, deeper than our iframe: use the window that spoke last.
     try { appWindow.postMessage({ uo: 1, type: 'ping' }, appOrigin); }
     catch (e) { recover(); }
@@ -140,6 +157,11 @@
     if (exiting) reopenState(true);
     if (appLastSeen) probeAlive();
   });
+  // Google can send its inner frame to /blank without reloading our iframe at all. A heartbeat
+  // catches that too: three seconds of silence from the app and this page loads it again.
+  window.setInterval(function () {
+    if (document.visibilityState === 'visible' && appLastSeen && !exiting && !pingTimer && !backTimer) probeAlive();
+  }, 3000);
 
   // One lasting id for this phone, so two phones of the same model both keep getting notifications.
   function deviceId() {
