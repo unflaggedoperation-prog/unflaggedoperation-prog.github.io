@@ -191,7 +191,7 @@
     try {
       var target = JSON.parse(text);
       if (!target || typeof target.tab !== 'string' || target.tab.length > 40) return null;
-      return { tab: target.tab, recordType: String(target.recordType || '').slice(0, 40), recordId: String(target.recordId || '').slice(0, 80) };
+      return { tab: target.tab, recordType: String(target.recordType || '').slice(0, 40), recordId: String(target.recordId || '').slice(0, 80), date: /^\d{4}-\d{2}-\d{2}$/.test(String(target.date || '')) ? String(target.date) : '' };
     } catch (e) {
       return null;
     }
