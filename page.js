@@ -34,6 +34,10 @@
     return ua ? ua.isActive : true;
   }
   function armGuard(force) {
+    // Nothing to go back to inside the app: keep no entries at all, so the phone's back leaves this
+    // page at once (no message, no intermediate screen) instead of being caught and answered with
+    // nothing — which made the watchdog reload the frame.
+    if (appDepth <= 0 && !viewerOpen) { dropGuards(); return; }
     // A back that already used an entry must put one back even without a fresh tap, or the next
     // quick back escapes the page and the app disappears to the background.
     if (exiting || (!(force === true) && !tapFresh())) return;
@@ -43,7 +47,16 @@
     } catch (e) { /* no history here */ }
     armWatcher();
   }
-  var exiting = false;   // «خروج» was chosen: no more guards, let the browser leave
+  // Take our entries back off the history without leaving the page. The app is on its first screen,
+  // so the next back must reach the browser, not us.
+  function dropGuards() {
+    var n = guardLevel();
+    navGuard = false;
+    if (!n) return;
+    try { history.go(-n); } catch (e) { /* no history here */ }
+  }
+  var exiting = false;   // no exit message any more: kept so the reload guards stay harmless
+  var appDepth = 0;      // how much the app says there is to go back to inside it
   var pendingBack = false; // a back that came before the app was ready
   var appSrc = frame ? frame.getAttribute('src') : '';
   var bootNode = document.getElementById('boot');
@@ -475,22 +488,17 @@
       // A photo open or closed: the guard entry above already catches the back; the app routes it.
       case 'viewer-open':
         viewerOpen = true;
+        armGuard(); // a photo on the first screen still catches the back, so it closes instead of leaving
         break;
       case 'viewer-close':
         viewerOpen = false;
-        break;
-      // The app says how much there is to go back to. The guard stays even at zero: the app then
-      // stays where it is, instead of the page going back into the frame's own history.
-      case 'nav':
         armGuard();
         break;
-      // «خروج» on the first screen: drop our entries and go back past this page.
-      case 'exit':
-        exiting = true;
-        navGuard = false;
-        dropWatcher();
-        // «خروج»: do NOT navigate history (would reload app), NOT window.close(), NOT white page.
-        // Keep guards dropped; app just exits state. Re-arm so nothing re-intercepts.
+      // The app says how much there is to go back to. Above zero our entries stay on the history so
+      // the gesture comes back into the app; at zero they are dropped, so the back leaves the page.
+      case 'nav':
+        appDepth = typeof data.depth === 'number' && data.depth > 0 ? data.depth : 0;
+        armGuard();
         break;
     }
   });
@@ -507,6 +515,8 @@
   }
   window.addEventListener('popstate', function () {
     if (!navGuard || exiting) return;
+    // The app is on its first screen: nothing inside it to go back to, so the back is not ours.
+    if (appDepth <= 0 && !viewerOpen) { navGuard = false; return; }
     // One of our guards was used up: each one is one back in the app. Put one back now even if the
     // tap is no longer fresh, or a second quick back leaves the page and hides the running app.
     armGuard(true);
