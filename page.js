@@ -489,9 +489,13 @@
         exiting = true;
         navGuard = false;
         dropWatcher();
-        // Do NOT go back in history: that navigates (and can reload the app, causing a loop).
-        // Just try to close; if the browser keeps the tab, the next back leaves (no entries kept).
-        setTimeout(function () { try { window.close(); } catch (e) { /* browser keeps the tab */ } }, 100);
+        // «خروج»: leave the site completely via history.back() — NOT window.close(), NOT a white page.
+        var n = guardLevel();
+        try {
+          if (history.length > n + 1) history.go(-(n + 1));
+          else if (n) history.go(-n);
+          else history.back();
+        } catch (e) { /* nothing to go back to */ }
         break;
     }
   });
