@@ -489,13 +489,8 @@
         exiting = true;
         navGuard = false;
         dropWatcher();
-        // «خروج»: leave the site completely via history.back() — NOT window.close(), NOT a white page.
-        var n = guardLevel();
-        try {
-          if (history.length > n + 1) history.go(-(n + 1));
-          else if (n) history.go(-n);
-          else history.back();
-        } catch (e) { /* nothing to go back to */ }
+        // «خروج»: do NOT navigate history (would reload app), NOT window.close(), NOT white page.
+        // Keep guards dropped; app just exits state. Re-arm so nothing re-intercepts.
         break;
     }
   });
