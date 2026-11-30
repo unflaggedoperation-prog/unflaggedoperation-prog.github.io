@@ -99,7 +99,8 @@
   // The frame is on Google's address, so its location cannot be read here; a cached restore is the one
   // safe moment to load it again (the person is opening the app, not moving inside it).
   function reopenState(reload) {
-    exiting = false;
+    // After «خروج» do not reopen/reload: the app has left, and reloading spins forever.
+    if (exiting) return;
     navGuard = guardLevel() > 0;
     dropWatcher();
     armWatcher();
@@ -148,10 +149,9 @@
     catch (e) { recover(); }
   }
   window.addEventListener('pageshow', function (event) {
-    // Only a return after «خروج» needs the frame loaded again. Reloading on an ordinary back made a
-    // fresh frame entry, so the next back slipped into Google's empty page instead of the app.
+    // After «خروج» do not reopen/reload the frame: that caused a reload loop. Just probe liveness.
     var wasExiting = exiting;
-    if (wasExiting) reopenState(Boolean(event && event.persisted));
+    if (wasExiting) return;
     if (appLastSeen) probeAlive();
   });
   document.addEventListener('visibilitychange', function () {
@@ -489,12 +489,9 @@
         exiting = true;
         navGuard = false;
         dropWatcher();
-        var n = guardLevel();
-        try {
-          if (history.length > n + 1) history.go(-(n + 1));
-          else if (n) history.go(-n);
-        } catch (e) { /* nothing to go back to */ }
-        setTimeout(function () { try { window.close(); } catch (e) { /* browser keeps the tab */ } }, 300);
+        // Do NOT go back in history: that navigates (and can reload the app, causing a loop).
+        // Just try to close; if the browser keeps the tab, the next back leaves (no entries kept).
+        setTimeout(function () { try { window.close(); } catch (e) { /* browser keeps the tab */ } }, 100);
         break;
     }
   });
