@@ -38,6 +38,9 @@
     // page at once (no message, no intermediate screen) instead of being caught and answered with
     // nothing — which made the watchdog reload the frame.
     if (appDepth <= 0 && !viewerOpen) { dropGuards(); return; }
+    // The app went back inside one of its screens while the entries were still coming off: stop
+    // leaving, and put the guards back once the history has settled.
+    if (draining) { leaveWhenDrained = false; return; }
     // A back that already used an entry must put one back even without a fresh tap, or the next
     // quick back escapes the page and the app disappears to the background.
     if (exiting || (!(force === true) && !tapFresh())) return;
@@ -47,13 +50,25 @@
     } catch (e) { /* no history here */ }
     armWatcher();
   }
+  // Our extra entries leave one at a time, each waiting for the back before it. A jump of several at
+  // once (history.go(-n)) could land past the page the person came from — the white screen that then
+  // came back after a moment.
+  var draining = false;         // our entries are coming off the history, one at a time
+  var leaveWhenDrained = false; // and then the page goes, since the app is on its first screen
   // Take our entries back off the history without leaving the page. The app is on its first screen,
-  // so the next back must reach the browser, not us.
-  function dropGuards() {
-    var n = guardLevel();
+  // so the next back must reach the browser, not us. Counted by what the history says, never by how
+  // many backs were fired: a back from the phone can land in the middle of this and must not push
+  // the page past the entry it was opened on.
+  function dropGuards(leave) {
     navGuard = false;
-    if (!n) return;
-    try { history.go(-n); } catch (e) { /* no history here */ }
+    if (leave) leaveWhenDrained = true;
+    if (draining) return;
+    if (!guardLevel()) {
+      if (leaveWhenDrained && !exiting) { leaveWhenDrained = false; exitNow(); }
+      return;
+    }
+    draining = true;
+    try { history.back(); } catch (e) { draining = false; }
   }
   var exiting = false;   // no exit message any more: kept so the reload guards stay harmless
   var appDepth = 0;      // how much the app says there is to go back to inside it
@@ -150,13 +165,15 @@
   function armBackWatch() {
     if (!appLastSeen || !appWindow) return; // still starting: the boot screen is up already
     if (backTimer) clearTimeout(backTimer);
-    backTimer = setTimeout(function () { backTimer = null; recover(); }, 1800);
+    // The app is allowed to be busy after a back (a heavy screen drawn again). Ask it whether it is
+    // still there before reloading it: a reload here was the white flash on a slow phone.
+    backTimer = setTimeout(function () { backTimer = null; probeAlive(6000); }, 2500);
   }
-  function probeAlive() {
+  function probeAlive(grace) {
     if (exiting || !frame) return;
     if (!appWindow || !appOrigin) return recover();
     if (pingTimer) clearTimeout(pingTimer);
-    pingTimer = setTimeout(function () { pingTimer = null; recover(); }, 2200);
+    pingTimer = setTimeout(function () { pingTimer = null; recover(); }, grace || 2200);
     // The app sits inside Google's frame, deeper than our iframe: use the window that spoke last.
     try { appWindow.postMessage({ uo: 1, type: 'ping' }, appOrigin); }
     catch (e) { recover(); }
@@ -427,6 +444,13 @@
     appOrigin = event.origin;
     appSpoke();
     switch (data.type) {
+      // The app answered the back: with something closed, our entry goes back on (the app stays
+      // open); with nothing left, this page leaves at once instead of reloading the frame.
+      case 'backed':
+        if (backTimer) { clearTimeout(backTimer); backTimer = null; }
+        if (data.handled) armGuard(true);
+        else leavePage();
+        break;
       // A tap in the app: the tap is fresh here too, so the guards can go in now.
       case 'tap':
         armGuard();
@@ -514,15 +538,47 @@
     send({ type: 'back' });
   }
   window.addEventListener('popstate', function () {
+    // One of our own entries coming off (a drop at the first screen, or the exit itself): keep taking
+    // them one at a time, and only then let the browser leave the page.
+    if (draining) {
+      // Still on one of our own entries: one more step. At our own entry the removing is done.
+      if (guardLevel() > 0) { history.back(); return; }
+      draining = false;
+      if (leaveWhenDrained) { leaveWhenDrained = false; exitNow(); }
+      else if (!exiting) armGuard(true); // the app went back inside a screen meanwhile
+      return;
+    }
     if (!navGuard || exiting) return;
-    // The app is on its first screen: nothing inside it to go back to, so the back is not ours.
-    if (appDepth <= 0 && !viewerOpen) { navGuard = false; return; }
-    // One of our guards was used up: each one is one back in the app. Put one back now even if the
-    // tap is no longer fresh, or a second quick back leaves the page and hides the running app.
-    armGuard(true);
-    navGuard = guardLevel() > 0;
+    // Not re-armed until the app answers: a back the app cannot use must leave this page, not be
+    // caught again here (which is what made the frame reload and the screen flash white).
+    navGuard = false;
+    // The app is on its first screen: nothing inside it to go back to, so the phone leaves the app.
+    if (appDepth <= 0 && !viewerOpen) { leavePage(); return; }
+    // One of our entries was used up: tell the app, and put one back once it says it handled it.
     phoneBack();
   });
+
+  // Nothing inside the app to go back to: leave this page for the phone's home (or the page before).
+  // No window.close(), no about:blank, and never a reload of the frame.
+  function leavePage() {
+    if (exiting) return;
+    // Our entries are still on the history: take them off first, then go one step further.
+    if (guardLevel() > 0) { dropGuards(true); return; }
+    exitNow();
+  }
+  function exitNow() {
+    if (exiting) return;
+    exiting = true;
+    navGuard = false;
+    draining = false;
+    dropWatcher();
+    if (backTimer) { clearTimeout(backTimer); backTimer = null; }
+    if (pingTimer) { clearTimeout(pingTimer); pingTimer = null; }
+    // If this page is restored from the cache later, it is a fresh open: guards work again.
+    window.setTimeout(function () { exiting = false; }, 1500);
+    // One step back, from our own entry: it lands on the page the person came from.
+    try { history.back(); } catch (e) { /* nothing to go back to: the tab simply stays */ }
+  }
 
   // ---- The first thing a person sees: ask for notifications with one big tap, and offer to install ----
   var SVG_SHARE = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#0a84ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m8 7 4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>';
