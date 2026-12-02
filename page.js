@@ -436,6 +436,38 @@
   }
   setTimeout(hideBoot, 25000);
 
+  // A page newer than the one this phone saw last time says so while it loads, then says it is done.
+  var updateNode = null;
+  function finishUpdateNotice() {
+    if (!updateNode) return;
+    var node = updateNode;
+    updateNode = null;
+    node.classList.add('done');
+    var label = node.firstChild;
+    if (label) label.textContent = 'تم التحديث';
+    setTimeout(function () {
+      node.classList.remove('show');
+      setTimeout(function () { if (node.parentNode) node.parentNode.removeChild(node); }, 400);
+    }, 1800);
+  }
+  function showUpdateNotice() {
+    var meta = document.querySelector('meta[name="uo-version"]');
+    var version = meta ? String(meta.getAttribute('content') || '') : '';
+    if (!version) return;
+    var last = '';
+    try { last = localStorage.getItem('uo_version') || ''; } catch (e) { /* private window */ }
+    try { localStorage.setItem('uo_version', version); } catch (e) { /* private window */ }
+    if (!last || last === version) return;
+    updateNode = document.createElement('div');
+    updateNode.id = 'uo-update';
+    updateNode.setAttribute('role', 'status');
+    updateNode.innerHTML = '<div>فيه تحديث جديد — جاري التحديث...</div><div class="bar"><i></i></div>';
+    document.body.appendChild(updateNode);
+    setTimeout(function () { if (updateNode) updateNode.classList.add('show'); }, 30);
+    setTimeout(function () { if (updateNode) { if (updateNode.parentNode) updateNode.parentNode.removeChild(updateNode); updateNode = null; } }, 25000);
+  }
+  showUpdateNotice();
+
   window.addEventListener('message', function (event) {
     if (!APP_ORIGIN.test(event.origin) || !insideOurFrame(event.source)) return;
     var data = event.data;
@@ -461,6 +493,7 @@
         if (data.alive === false) recover();
         break;
       case 'hello':
+        finishUpdateNotice();
         hideBoot();
         if (pendingBack) { pendingBack = false; send({ type: 'back' }); }
         // The screen a tapped notification wants goes first: it must not wait for the push check below.
