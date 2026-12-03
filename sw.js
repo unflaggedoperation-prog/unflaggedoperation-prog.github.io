@@ -33,8 +33,8 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
-  // Never cache POST/PATCH/DELETE or /api/* requests to protect sensitive live operations
-  if (event.request.method !== 'GET' || url.pathname.startsWith('/api/')) {
+  // Never cache the main page or /api/* — always fetch fresh to prevent stale versions.
+  if (event.request.method !== 'GET' || url.pathname.startsWith('/api/') || url.pathname === '/' || url.pathname === '/index.html') {
     return;
   }
 
