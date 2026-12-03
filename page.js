@@ -434,7 +434,7 @@
     boot.style.opacity = '0';
     setTimeout(function () { if (boot.parentNode) boot.parentNode.removeChild(boot); }, 400);
   }
-  setTimeout(hideBoot, 25000);
+  setTimeout(hideBoot, 15000);
 
   // A page newer than the one this phone saw last time says so while it loads, then says it is done.
   var updateNode = null;
