@@ -67,8 +67,8 @@
       if (leaveWhenDrained && !exiting) { leaveWhenDrained = false; exitNow(); }
       return;
     }
-    draining = true;
-    try { history.back(); } catch (e) { draining = false; }
+    draining = false;
+    if (leaveWhenDrained && !exiting) { leaveWhenDrained = false; exitNow(); }
   }
   var exiting = false;   // no exit message any more: kept so the reload guards stay harmless
   var appDepth = 0;      // how much the app says there is to go back to inside it
@@ -567,7 +567,8 @@
       // the gesture comes back into the app; at zero they are dropped, so the back leaves the page.
       case 'nav':
         appDepth = typeof data.depth === 'number' && data.depth > 0 ? data.depth : 0;
-        armGuard();
+        if (appDepth <= 0) { dropGuards(true); }
+        else { armGuard(); }
         break;
     }
   });
@@ -587,7 +588,7 @@
     // them one at a time, and only then let the browser leave the page.
     if (draining) {
       // Still on one of our own entries: one more step. At our own entry the removing is done.
-      if (guardLevel() > 0) { history.back(); return; }
+      if (guardLevel() > 0) { draining = false; return; }
       draining = false;
       if (leaveWhenDrained) { leaveWhenDrained = false; exitNow(); }
       else if (!exiting) armGuard(true); // the app went back inside a screen meanwhile
@@ -621,8 +622,7 @@
     if (pingTimer) { clearTimeout(pingTimer); pingTimer = null; }
     // If this page is restored from the cache later, it is a fresh open: guards work again.
     window.setTimeout(function () { exiting = false; }, 1500);
-    // One step back, from our own entry: it lands on the page the person came from.
-    try { history.back(); } catch (e) { /* nothing to go back to: the tab simply stays */ }
+    // No history.back: the phone leaves the page on its own (no reload).
   }
 
   // ---- The first thing a person sees: ask for notifications with one big tap, and offer to install ----
