@@ -16,7 +16,15 @@
   var backTimer = null; // a back the app has not answered
   var pingTimer = null; // a "are you still there?" sent on a return to this page
   var loadTimer = null; // a frame load with no hello afterwards: Google's back went into an empty page
-  var recoveredAt = 0; // one reload per stretch, so a frame that fails on load cannot spin forever
+  var exitPending = false;
+  function showToast(msg) {
+    var t = document.createElement('div');
+    t.textContent = msg;
+    t.style.cssText = 'position:fixed;bottom:80px;left:50%;transform:translateX(-50%);background:#333;color:#fff;padding:10px 20px;border-radius:8px;font-size:14px;z-index:1000;opacity:0;transition:opacity .3s';
+    document.body.appendChild(t);
+    requestAnimationFrame(function () { t.style.opacity = '1'; });
+    setTimeout(function () { t.style.opacity = '0'; setTimeout(function () { t.remove(); }, 300); }, 2000);
+  }
   // A few entries of ours on top, so even several fast swipes in a row land on one of them and
   // never reach the frame's own history (that is what loaded for long, then went white).
   var GUARDS = 3;
@@ -34,20 +42,9 @@
     return ua ? ua.isActive : true;
   }
   function armGuard(force) {
-    // Nothing to go back to inside the app: keep no entries at all, so the phone's back leaves this
-    // page at once (no message, no intermediate screen) instead of being caught and answered with
-    // nothing — which made the watchdog reload the frame.
-    if (appDepth <= 0 && !viewerOpen) { dropGuards(); return; }
-    // The app went back inside one of its screens while the entries were still coming off: stop
-    // leaving, and put the guards back once the history has settled.
-    if (draining) { leaveWhenDrained = false; return; }
-    // A back that already used an entry must put one back even without a fresh tap, or the next
-    // quick back escapes the page and the app disappears to the background.
-    if (exiting || (!(force === true) && !tapFresh())) return;
-    try {
-      for (var n = guardLevel(); n < GUARDS; n++) history.pushState({ uoNav: n + 1 }, '');
-      if (guardLevel() > 0) navGuard = true;
-    } catch (e) { /* no history here */ }
+    // No history operations: the app handles back via its own button; the phone back leaves the page.
+    if (appDepth <= 0 && !viewerOpen) { navGuard = false; return; }
+    navGuard = true;
     armWatcher();
   }
   // Our extra entries leave one at a time, each waiting for the back before it. A jump of several at
@@ -61,14 +58,7 @@
   // the page past the entry it was opened on.
   function dropGuards(leave) {
     navGuard = false;
-    if (leave) leaveWhenDrained = true;
-    if (draining) return;
-    if (!guardLevel()) {
-      if (leaveWhenDrained && !exiting) { leaveWhenDrained = false; exitNow(); }
-      return;
-    }
-    draining = false;
-    if (leaveWhenDrained && !exiting) { leaveWhenDrained = false; exitNow(); }
+    if (leave && !exiting) exitNow();
   }
   var exiting = false;   // no exit message any more: kept so the reload guards stay harmless
   var appDepth = 0;      // how much the app says there is to go back to inside it
@@ -584,23 +574,15 @@
     send({ type: 'back' });
   }
   window.addEventListener('popstate', function () {
-    // One of our own entries coming off (a drop at the first screen, or the exit itself): keep taking
-    // them one at a time, and only then let the browser leave the page.
-    if (draining) {
-      // Still on one of our own entries: one more step. At our own entry the removing is done.
-      if (guardLevel() > 0) { draining = false; return; }
-      draining = false;
-      if (leaveWhenDrained) { leaveWhenDrained = false; exitNow(); }
-      else if (!exiting) armGuard(true); // the app went back inside a screen meanwhile
+    if (exiting) return;
+    // On the first screen: double-tap to exit (Google Play style).
+    if (appDepth <= 0 && !viewerOpen) {
+      if (exitPending) { exitNow(); return; }
+      exitPending = true;
+      showToast('اضغط رجوع مرة أخرى للخروج');
+      setTimeout(function () { exitPending = false; }, 2000);
       return;
     }
-    if (!navGuard || exiting) return;
-    // Not re-armed until the app answers: a back the app cannot use must leave this page, not be
-    // caught again here (which is what made the frame reload and the screen flash white).
-    navGuard = false;
-    // The app is on its first screen: nothing inside it to go back to, so the phone leaves the app.
-    if (appDepth <= 0 && !viewerOpen) { leavePage(); return; }
-    // One of our entries was used up: tell the app, and put one back once it says it handled it.
     phoneBack();
   });
 
@@ -608,8 +590,6 @@
   // No window.close(), no about:blank, and never a reload of the frame.
   function leavePage() {
     if (exiting) return;
-    // Our entries are still on the history: take them off first, then go one step further.
-    if (guardLevel() > 0) { dropGuards(true); return; }
     exitNow();
   }
   function exitNow() {
