@@ -1,6 +1,6 @@
 // The background helper: shows a notification with sound when a message arrives, even with the app closed,
 // keeps the number on the app icon, and opens the right screen when the notification is tapped.
-// Version: 2026-11-25 push-reliable
+// Version: 2026-12-04 wrapper-120-pong-fix
 'use strict';
 
 self.addEventListener('install', function () {
