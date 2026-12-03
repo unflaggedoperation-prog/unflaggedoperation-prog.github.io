@@ -16,6 +16,7 @@
   var backTimer = null; // a back the app has not answered
   var pingTimer = null; // a "are you still there?" sent on a return to this page
   var loadTimer = null; // a frame load with no hello afterwards: Google's back went into an empty page
+  var recoveredAt = 0; // one reload per stretch, so a frame that fails on load cannot spin forever
   var exitPending = false;
   function showToast(msg) {
     var t = document.createElement('div');
@@ -72,6 +73,23 @@
     holder.innerHTML = bootHtml;
     document.body.appendChild(holder.firstChild);
   }
+  // If the app has not spoken, offer a manual reload button on the boot screen. It runs from the
+  // page's own clock (10s), not only after a frame load: a frame that never answers never fires
+  // load either. The old button was white-on-cream (invisible) and lived inside a boot screen that
+  // was taken away at 15s regardless — so a hung app ended as a white screen with no way out.
+  function ensureReloadButton() {
+    if (exiting || appLastSeen) return;
+    var boot = document.getElementById('boot');
+    if (!boot || boot.querySelector('[data-reload]')) return;
+    var btn = document.createElement('button');
+    btn.setAttribute('data-reload', '1');
+    btn.textContent = 'إعادة تحميل';
+    btn.style.cssText = 'margin-top:12px;padding:8px 16px;border-radius:8px;border:1px solid #4a2e18;background:#4a2e18;color:#fff;cursor:pointer;font-size:14px;font-weight:600';
+    btn.onclick = function () { recover(true); };
+    boot.appendChild(btn);
+  }
+  // The page's own 10s: no word from the app by then, whoever is to blame, there is a way out.
+  setTimeout(ensureReloadButton, 10000);
   // A back that Chrome takes into the frame's own history loads an empty Google page. That pop does
   // not reach this page, so watch the frame itself: no hello after a load means it is not the app.
   function onFrameLoad() {
@@ -83,17 +101,7 @@
     if (loadTimer) clearTimeout(loadTimer);
     loadTimer = setTimeout(function () { loadTimer = null; if (!exiting && !appLastSeen) recover(); }, 8000);
     // If the app still has not spoken after 10s, offer a manual reload button.
-    setTimeout(function () {
-      if (exiting || appLastSeen) return;
-      var boot = document.getElementById('boot');
-      if (!boot || boot.querySelector('[data-reload]')) return;
-      var btn = document.createElement('button');
-      btn.setAttribute('data-reload', '1');
-      btn.textContent = 'إعادة تحميل';
-      btn.style.cssText = 'margin-top:12px;padding:8px 16px;border-radius:8px;border:1px solid #fff;background:transparent;color:#fff;cursor:pointer;font-size:14px';
-      btn.onclick = function () { recover(); };
-      boot.appendChild(btn);
-    }, 10000);
+    setTimeout(ensureReloadButton, 10000);
   }
   if (frame) frame.addEventListener('load', onFrameLoad);
   // A tap on this page itself (the boot screen, the notification ask) arms the guards too.
@@ -149,10 +157,12 @@
     if (pingTimer) { clearTimeout(pingTimer); pingTimer = null; }
     if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; }
   }
-  function recover() {
+  function recover(force) {
     if (exiting || !frame) return;
     var now = Date.now();
-    if (now - recoveredAt < 12000) return;
+    // Automatic recoveries stay rate-limited (a reload loop was a hang of its own); a tap on the
+    // reload button is a person asking on purpose, so it always goes through.
+    if (!force && now - recoveredAt < 12000) return;
     recoveredAt = now;
     appLastSeen = 0;
     pendingBack = false;
@@ -436,7 +446,14 @@
     boot.style.opacity = '0';
     setTimeout(function () { if (boot.parentNode) boot.parentNode.removeChild(boot); }, 400);
   }
-  setTimeout(hideBoot, 15000);
+  // The opening screen above the frame goes away when the app says hello. It also used to go away
+  // by itself after 15s "whatever happened" — a slow or hung app then showed nothing but the
+  // page's background: that is the white screen. Now a silent app keeps the boot screen (with the
+  // reload button on it); only an app that actually spoke hides it here.
+  setTimeout(function () {
+    if (appLastSeen) hideBoot();
+    else ensureReloadButton();
+  }, 15000);
 
   // A page newer than the one this phone saw last time says so while it loads, then says it is done.
   var updateNode = null;
