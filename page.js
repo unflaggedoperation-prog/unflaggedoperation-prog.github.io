@@ -11,6 +11,218 @@
   var appWindow = null;
   var appOrigin = null;
   var viewerOpen = false;
+  var navGuard = false; // our entries are on top of the history while the app is in the frame
+  var appLastSeen = 0; // last word from the app; silence after a back means a dead/empty frame
+  var backTimer = null; // a back the app has not answered
+  var pingTimer = null; // a "are you still there?" sent on a return to this page
+  var loadTimer = null; // a frame load with no hello afterwards: Google's back went into an empty page
+  var recoveredAt = 0; // one reload per stretch, so a frame that fails on load cannot spin forever
+  var exitPending = false;
+  function showToast(msg) {
+    var t = document.createElement('div');
+    t.textContent = msg;
+    t.style.cssText = 'position:fixed;bottom:80px;left:50%;transform:translateX(-50%);background:#333;color:#fff;padding:10px 20px;border-radius:8px;font-size:14px;z-index:1000;opacity:0;transition:opacity .3s';
+    document.body.appendChild(t);
+    requestAnimationFrame(function () { t.style.opacity = '1'; });
+    setTimeout(function () { t.style.opacity = '0'; setTimeout(function () { t.remove(); }, 300); }, 2000);
+  }
+  // A few entries of ours on top, so even several fast swipes in a row land on one of them and
+  // never reach the frame's own history (that is what loaded for long, then went white).
+  var GUARDS = 3;
+  function guardLevel() {
+    var s = history.state;
+    return s && typeof s.uoNav === 'number' ? s.uoNav : 0;
+  }
+  // Chrome lets the phone's back skip any entry a page pushed without a tap first (its guard against
+  // pages that trap the back). Such guards were skipped: the back went into the frame's own history
+  // (flicker, then white) or out of the page, and «leave the app?» never came. So guards go in only
+  // while a tap is fresh: a tap on this page, or a tap in the app (it tells us at once, and the tap
+  // counts for this page too).
+  function tapFresh() {
+    var ua = navigator.userActivation;
+    return ua ? ua.isActive : true;
+  }
+  // A few entries of ours on top, so even several fast swipes in a row land on one of them and
+  // never reach the frame's own history (that is what loaded for long, then went white). Pushed only
+  // while a tap is fresh: Chrome skips guards pushed without one.
+  var GUARDS = 3;
+  function guardLevel() {
+    var st = history.state;
+    return st && typeof st.uoNav === 'number' ? st.uoNav : 0;
+  }
+  function ensureGuard(force) {
+    if (exiting) return;
+    if (!force && !tapFresh()) return;
+    try {
+      for (var n = guardLevel(); n < GUARDS; n++) history.pushState({ uoNav: n + 1 }, '');
+      navGuard = true;
+    } catch (e) { /* no history here */ }
+  }
+  function armGuard(force) {
+    if (exiting) return;
+    if (appDepth <= 0 && !viewerOpen) { navGuard = false; return; }
+    ensureGuard(force);
+    navGuard = true;
+    armWatcher();
+  }
+  // Our extra entries leave one at a time, each waiting for the back before it. A jump of several at
+  // once (history.go(-n)) could land past the page the person came from — the white screen that then
+  // came back after a moment.
+  var draining = false;         // our entries are coming off the history, one at a time
+  var leaveWhenDrained = false; // and then the page goes, since the app is on its first screen
+  // Take our entries back off the history without leaving the page. The app is on its first screen,
+  // so the next back must reach the browser, not us. Counted by what the history says, never by how
+  // many backs were fired: a back from the phone can land in the middle of this and must not push
+  // the page past the entry it was opened on.
+  function dropGuards(leave) {
+    navGuard = false;
+    if (leave && !exiting) exitNow();
+  }
+  var exiting = false;   // no exit message any more: kept so the reload guards stay harmless
+  var appDepth = 0;      // how much the app says there is to go back to inside it
+  var pendingBack = false; // a back that came before the app was ready
+  var appSrc = frame ? frame.getAttribute('src') : '';
+  var bootNode = document.getElementById('boot');
+  var bootHtml = bootNode ? bootNode.outerHTML : ''; // kept so a recovery can show the boot screen again
+  function showBoot() {
+    if (!bootHtml || document.getElementById('boot')) return;
+    var holder = document.createElement('div');
+    holder.innerHTML = bootHtml;
+    document.body.appendChild(holder.firstChild);
+  }
+  // If the app has not spoken, offer a manual reload button on the boot screen. It runs from the
+  // page's own clock (10s), not only after a frame load: a frame that never answers never fires
+  // load either. The old button was white-on-cream (invisible) and lived inside a boot screen that
+  // was taken away at 15s regardless — so a hung app ended as a white screen with no way out.
+  function ensureReloadButton() {
+    if (exiting || appLastSeen) return;
+    var boot = document.getElementById('boot');
+    if (!boot || boot.querySelector('[data-reload]')) return;
+    var btn = document.createElement('button');
+    btn.setAttribute('data-reload', '1');
+    btn.textContent = 'إعادة تحميل';
+    btn.style.cssText = 'margin-top:12px;padding:8px 16px;border-radius:8px;border:1px solid #4a2e18;background:#4a2e18;color:#fff;cursor:pointer;font-size:14px;font-weight:600';
+    btn.onclick = function () { recover(true); };
+    boot.appendChild(btn);
+  }
+  // The page's own 10s: no word from the app by then, whoever is to blame, there is a way out.
+  setTimeout(ensureReloadButton, 10000);
+  // A back that Chrome takes into the frame's own history loads an empty Google page. That pop does
+  // not reach this page, so watch the frame itself: no hello after a load means it is not the app.
+  function onFrameLoad() {
+    if (exiting) return;
+    showBoot();
+    appWindow = null;
+    appOrigin = null;
+    appLastSeen = 0;
+    if (loadTimer) clearTimeout(loadTimer);
+    loadTimer = setTimeout(function () { loadTimer = null; if (!exiting && !appLastSeen) recover(); }, 8000);
+    // If the app still has not spoken after 10s, offer a manual reload button.
+    setTimeout(ensureReloadButton, 10000);
+  }
+  if (frame) frame.addEventListener('load', onFrameLoad);
+  // A tap on this page itself (the boot screen, the notification ask) arms the guards too.
+  window.addEventListener('pointerdown', armGuard, true);
+  window.addEventListener('keydown', armGuard, true);
+
+  // Newer Android Chrome sends the back to a close watcher first, before the history: no entry is
+  // used up, so the back always comes to the app. Older phones fall back to the guards above.
+  var watcher = null;
+  var useWatcher = typeof window.CloseWatcher === 'function' && /Android/i.test(navigator.userAgent || '');
+  function armWatcher() {
+    if (!useWatcher || exiting || watcher) return;
+    try {
+      watcher = new window.CloseWatcher();
+      watcher.onclose = function () {
+        watcher = null;
+        armWatcher();
+        phoneBack();
+      };
+    } catch (e) { watcher = null; }
+  }
+  function dropWatcher() {
+    if (!watcher) return;
+    var w = watcher;
+    watcher = null;
+    try { w.destroy(); } catch (e) { /* already gone */ }
+  }
+  // Before any tap: one watcher is allowed without one, so even the first back asks before leaving.
+  armWatcher();
+
+  // A phone can put this page in its cache after «خروج» and bring it back with exiting still true and
+  // the frame on its empty first page. That is the stuck white screen after closing and reopening.
+  // The frame is on Google's address, so its location cannot be read here; a cached restore is the one
+  // safe moment to load it again (the person is opening the app, not moving inside it).
+  function reopenState(reload) {
+    // A cached restore after «خروج» is a fresh open: guards work again.
+    exiting = false;
+    navGuard = guardLevel() > 0;
+    dropWatcher();
+    armWatcher();
+    if (reload && frame) {
+      try { frame.src = appSrc; } catch (e) { /* no frame here */ }
+    }
+  }
+
+  // Two ways a phone still lands on white: a back that Chrome took past our guard into Google's
+  // empty frame, and a cached page whose frame was left unloaded. In both cases the app cannot
+  // answer. Ask it first; if it stays silent, load it again. This is the last resort, not the
+  // normal back path: the app still handles every back it can answer.
+  function appSpoke() {
+    appLastSeen = Date.now();
+    if (backTimer) { clearTimeout(backTimer); backTimer = null; }
+    if (pingTimer) { clearTimeout(pingTimer); pingTimer = null; }
+    if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; }
+  }
+  function recover(force) {
+    if (exiting || !frame) return;
+    var now = Date.now();
+    // Automatic recoveries stay rate-limited (a reload loop was a hang of its own); a tap on the
+    // reload button is a person asking on purpose, so it always goes through.
+    if (!force && now - recoveredAt < 12000) return;
+    recoveredAt = now;
+    appLastSeen = 0;
+    pendingBack = false;
+    viewerOpen = false;
+    appWindow = null;
+    if (backTimer) { clearTimeout(backTimer); backTimer = null; }
+    if (pingTimer) { clearTimeout(pingTimer); pingTimer = null; }
+    if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; }
+    showBoot();
+    try { frame.src = appSrc + (appSrc.indexOf('?') >= 0 ? '&' : '?') + 'uo=' + now; } catch (e) { /* no frame here */ }
+  }
+  function armBackWatch() {
+    if (!appLastSeen || !appWindow) return; // still starting: the boot screen is up already
+    if (backTimer) clearTimeout(backTimer);
+    // The app is allowed to be busy after a back (a heavy screen drawn again). Ask it whether it is
+    // still there before reloading it: a reload here was the white flash on a slow phone.
+    backTimer = setTimeout(function () { backTimer = null; probeAlive(6000); }, 2500);
+  }
+  function probeAlive(grace) {
+    if (exiting || !frame) return;
+    if (!appWindow || !appOrigin) return recover();
+    if (pingTimer) clearTimeout(pingTimer);
+    pingTimer = setTimeout(function () { pingTimer = null; recover(); }, grace || 2200);
+    // The app sits inside Google's frame, deeper than our iframe: use the window that spoke last.
+    try { appWindow.postMessage({ uo: 1, type: 'ping' }, appOrigin); }
+    catch (e) { recover(); }
+  }
+  window.addEventListener('pageshow', function (event) {
+    // After «خروج» do not reopen/reload the frame: that caused a reload loop. Just probe liveness.
+    var wasExiting = exiting;
+    if (wasExiting) return;
+    if (appLastSeen) probeAlive();
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState !== 'visible') return;
+    if (exiting) reopenState(true);
+    if (appLastSeen) probeAlive();
+  });
+  // Google can send its inner frame to /blank without reloading our iframe at all. A heartbeat
+  // catches that too: three seconds of silence from the app and this page loads it again.
+  window.setInterval(function () {
+    if (document.visibilityState === 'visible' && appLastSeen && !exiting && !pingTimer && !backTimer) probeAlive();
+  }, 3000);
 
   // One lasting id for this phone, so two phones of the same model both keep getting notifications.
   function deviceId() {
@@ -29,8 +241,6 @@
   try {
     if (frame && self.caches) caches.open('uo-config').then(function (c) { return c.put('exec-url', new Response(frame.getAttribute('src') || '')); }).catch(function () {});
   } catch (e) { /* ignore */ }
-  var navGuard = false; // one entry kept while the app has a screen or a layer to go back to
-  var ignorePop = 0; // pops this page caused by itself, so they are not taken for the phone's back
 
   var isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   var standalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
@@ -40,7 +250,7 @@
     try {
       var target = JSON.parse(text);
       if (!target || typeof target.tab !== 'string' || target.tab.length > 40) return null;
-      return { tab: target.tab, recordType: String(target.recordType || '').slice(0, 40), recordId: String(target.recordId || '').slice(0, 80) };
+      return { tab: target.tab, recordType: String(target.recordType || '').slice(0, 40), recordId: String(target.recordId || '').slice(0, 80), date: /^\d{4}-\d{2}-\d{2}$/.test(String(target.date || '')) ? String(target.date) : '' };
     } catch (e) {
       return null;
     }
@@ -253,7 +463,46 @@
     boot.style.opacity = '0';
     setTimeout(function () { if (boot.parentNode) boot.parentNode.removeChild(boot); }, 400);
   }
-  setTimeout(hideBoot, 25000);
+  // The opening screen above the frame goes away when the app says hello. It also used to go away
+  // by itself after 15s "whatever happened" — a slow or hung app then showed nothing but the
+  // page's background: that is the white screen. Now a silent app keeps the boot screen (with the
+  // reload button on it); only an app that actually spoke hides it here.
+  setTimeout(function () {
+    if (appLastSeen) hideBoot();
+    else ensureReloadButton();
+  }, 15000);
+
+  // A page newer than the one this phone saw last time says so while it loads, then says it is done.
+  var updateNode = null;
+  function finishUpdateNotice() {
+    if (!updateNode) return;
+    var node = updateNode;
+    updateNode = null;
+    node.classList.add('done');
+    var label = node.firstChild;
+    if (label) label.textContent = 'تم التحديث';
+    setTimeout(function () {
+      node.classList.remove('show');
+      setTimeout(function () { if (node.parentNode) node.parentNode.removeChild(node); }, 400);
+    }, 1800);
+  }
+  function showUpdateNotice() {
+    var meta = document.querySelector('meta[name="uo-version"]');
+    var version = meta ? String(meta.getAttribute('content') || '') : '';
+    if (!version) return;
+    var last = '';
+    try { last = localStorage.getItem('uo_version') || ''; } catch (e) { /* private window */ }
+    try { localStorage.setItem('uo_version', version); } catch (e) { /* private window */ }
+    if (!last || last === version) return;
+    updateNode = document.createElement('div');
+    updateNode.id = 'uo-update';
+    updateNode.setAttribute('role', 'status');
+    updateNode.innerHTML = '<div>فيه تحديث جديد — جاري التحديث...</div><div class="bar"><i></i></div>';
+    document.body.appendChild(updateNode);
+    setTimeout(function () { if (updateNode) updateNode.classList.add('show'); }, 30);
+    setTimeout(function () { if (updateNode) { if (updateNode.parentNode) updateNode.parentNode.removeChild(updateNode); updateNode = null; } }, 25000);
+  }
+  showUpdateNotice();
 
   window.addEventListener('message', function (event) {
     if (!APP_ORIGIN.test(event.origin) || !insideOurFrame(event.source)) return;
@@ -261,9 +510,28 @@
     if (!data || data.uo !== 1 || typeof data.type !== 'string') return;
     appWindow = event.source;
     appOrigin = event.origin;
+    appSpoke();
     switch (data.type) {
+      // The app answered the back: with something closed, our entry goes back on (the app stays
+      // open); with nothing left, this page leaves at once instead of reloading the frame.
+      case 'backed':
+        if (backTimer) { clearTimeout(backTimer); backTimer = null; }
+        if (data.handled) armGuard(true);
+        else leavePage();
+        break;
+      // A tap in the app: the tap is fresh here too, so the guards can go in now.
+      case 'tap':
+        armGuard();
+        break;
+      // Answer to our "still there?" check on a return: appSpoke() above already cleared the timer.
+      // A frame whose JavaScript is alive but whose screen has vanished is a white screen too.
+      case 'pong':
+        if (data.alive === false) recover();
+        break;
       case 'hello':
+        finishUpdateNotice();
         hideBoot();
+        if (pendingBack) { pendingBack = false; send({ type: 'back' }); }
         // The screen a tapped notification wants goes first: it must not wait for the push check below.
         if (pendingOpen) {
           send({ type: 'open', target: pendingOpen });
@@ -310,52 +578,83 @@
       case 'badge':
         setBadge(data.count);
         break;
+      // A photo open or closed: the guard entry above already catches the back; the app routes it.
       case 'viewer-open':
-        if (!viewerOpen) history.pushState({ uoViewer: 1 }, '');
         viewerOpen = true;
+        armGuard(); // a photo on the first screen still catches the back, so it closes instead of leaving
         break;
       case 'viewer-close':
-        if (viewerOpen && history.state && history.state.uoViewer) {
-          ignorePop++;
-          history.back();
-        }
         viewerOpen = false;
+        armGuard();
         break;
-      // The app says how much there is to go back to (a screen below, or the menu, or a question):
-      // while that is above zero one entry is kept here, so the phone's back comes back into the app.
+      // The app says how much there is to go back to. Above zero our entries stay on the history so
+      // the gesture comes back into the app; at zero they are dropped, so the back leaves the page.
       case 'nav':
-        var depth = Number(data.depth) || 0;
-        if (depth > 0) {
-          if (!navGuard) {
-            navGuard = true;
-            history.pushState({ uoNav: 1 }, '');
-          }
-        } else if (navGuard) {
-          navGuard = false;
-          ignorePop++;
-          history.back();
-        }
+        appDepth = typeof data.depth === 'number' && data.depth > 0 ? data.depth : 0;
+        if (appDepth <= 0) { dropGuards(false); }
+        else { armGuard(true); }
+        break;
+      // «خروج» on the first screen: drop our entries and go back past this page.
+      case 'exit':
+        if (exiting) break;
+        exiting = true;
+        navGuard = false;
+        draining = false;
+        dropWatcher();
+        if (backTimer) { clearTimeout(backTimer); backTimer = null; }
+        if (pingTimer) { clearTimeout(pingTimer); pingTimer = null; }
+        var n = guardLevel();
+        try {
+          if (history.length > n + 1) history.go(-(n + 1));
+          else if (n) history.go(-n);
+        } catch (e) { /* nothing to go back to */ }
+        setTimeout(function () { try { window.close(); } catch (e) { /* browser keeps the tab */ } }, 300);
+        window.setTimeout(function () { exiting = false; }, 1500);
         break;
     }
   });
 
-  // The phone's back button while a photo is open: it closes the photo and stays in the app.
-  // Otherwise, while an entry of ours is on top, it goes back one screen inside the app.
+  // The phone's back: our entry is put back at once (so a second quick swipe is caught too), and the
+  // app is told, exactly like its own back button: it closes the photo, the layer on top, or goes
+  // back one screen; on the first screen it stays.
+  // Nothing here reloads or moves the frame: the app is only told.
+  function phoneBack() {
+    viewerOpen = false;
+    if (!appWindow) { pendingBack = true; return; }
+    armBackWatch();
+    send({ type: 'back' });
+  }
   window.addEventListener('popstate', function () {
-    if (ignorePop > 0) {
-      ignorePop--;
+    if (exiting) return;
+    // On the first screen: double-tap to exit (Google Play style).
+    if (appDepth <= 0 && !viewerOpen) {
+      if (exitPending) { exitNow(); return; }
+      exitPending = true;
+      showToast('اضغط رجوع مرة أخرى للخروج');
+      setTimeout(function () { exitPending = false; }, 2000);
       return;
     }
-    if (viewerOpen) {
-      viewerOpen = false;
-      send({ type: 'back' });
-      return;
-    }
-    if (navGuard) {
-      navGuard = false;
-      send({ type: 'back' });
-    }
+    phoneBack();
   });
+
+  // Nothing inside the app to go back to: leave this page for the phone's home (or the page before).
+  // No window.close(), no about:blank, and never a reload of the frame.
+  function leavePage() {
+    if (exiting) return;
+    exitNow();
+  }
+  function exitNow() {
+    if (exiting) return;
+    exiting = true;
+    navGuard = false;
+    draining = false;
+    dropWatcher();
+    if (backTimer) { clearTimeout(backTimer); backTimer = null; }
+    if (pingTimer) { clearTimeout(pingTimer); pingTimer = null; }
+    // If this page is restored from the cache later, it is a fresh open: guards work again.
+    window.setTimeout(function () { exiting = false; }, 1500);
+    // No history.back: the phone leaves the page on its own (no reload).
+  }
 
   // ---- The first thing a person sees: ask for notifications with one big tap, and offer to install ----
   var SVG_SHARE = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#0a84ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m8 7 4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>';
@@ -364,11 +663,19 @@
   var installEvent = null;
   var card = null;
 
+  // «بعدين» must stick after closing the app, or a shortcut opens the black notification card first
+  // and the staff member has to press twice to reach the app. Keep it where the browser keeps it.
+  function laterStore() {
+    try { if (localStorage) return localStorage; } catch (e) { /* private mode */ }
+    try { return sessionStorage; } catch (e) { return null; }
+  }
   function laterThisSession() {
-    try { return sessionStorage.getItem('uo_card_later') === '1'; } catch (e) { return false; }
+    var store = laterStore();
+    try { return !!store && store.getItem('uo_card_later') === '1'; } catch (e) { return false; }
   }
   function rememberLater() {
-    try { sessionStorage.setItem('uo_card_later', '1'); } catch (e) { /* shown again next time */ }
+    var store = laterStore();
+    try { if (store) store.setItem('uo_card_later', '1'); } catch (e) { /* shown again next time */ }
   }
 
   function cardState() {
