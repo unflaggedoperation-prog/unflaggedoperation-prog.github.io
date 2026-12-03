@@ -91,7 +91,19 @@
     appOrigin = null;
     appLastSeen = 0;
     if (loadTimer) clearTimeout(loadTimer);
-    loadTimer = setTimeout(function () { loadTimer = null; if (!exiting && !appLastSeen) recover(); }, 12000);
+    loadTimer = setTimeout(function () { loadTimer = null; if (!exiting && !appLastSeen) recover(); }, 8000);
+    // If the app still has not spoken after 10s, offer a manual reload button.
+    setTimeout(function () {
+      if (exiting || appLastSeen) return;
+      var boot = document.getElementById('boot');
+      if (!boot || boot.querySelector('[data-reload]')) return;
+      var btn = document.createElement('button');
+      btn.setAttribute('data-reload', '1');
+      btn.textContent = 'إعادة تحميل';
+      btn.style.cssText = 'margin-top:12px;padding:8px 16px;border-radius:8px;border:1px solid #fff;background:transparent;color:#fff;cursor:pointer;font-size:14px';
+      btn.onclick = function () { recover(); };
+      boot.appendChild(btn);
+    }, 10000);
   }
   if (frame) frame.addEventListener('load', onFrameLoad);
   // A tap on this page itself (the boot screen, the notification ask) arms the guards too.
