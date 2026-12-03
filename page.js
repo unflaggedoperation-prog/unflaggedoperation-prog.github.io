@@ -42,9 +42,26 @@
     var ua = navigator.userActivation;
     return ua ? ua.isActive : true;
   }
+  // A few entries of ours on top, so even several fast swipes in a row land on one of them and
+  // never reach the frame's own history (that is what loaded for long, then went white). Pushed only
+  // while a tap is fresh: Chrome skips guards pushed without one.
+  var GUARDS = 3;
+  function guardLevel() {
+    var st = history.state;
+    return st && typeof st.uoNav === 'number' ? st.uoNav : 0;
+  }
+  function ensureGuard(force) {
+    if (exiting) return;
+    if (!force && !tapFresh()) return;
+    try {
+      for (var n = guardLevel(); n < GUARDS; n++) history.pushState({ uoNav: n + 1 }, '');
+      navGuard = true;
+    } catch (e) { /* no history here */ }
+  }
   function armGuard(force) {
-    // No history operations: the app handles back via its own button; the phone back leaves the page.
+    if (exiting) return;
     if (appDepth <= 0 && !viewerOpen) { navGuard = false; return; }
+    ensureGuard(force);
     navGuard = true;
     armWatcher();
   }
@@ -137,8 +154,8 @@
   // The frame is on Google's address, so its location cannot be read here; a cached restore is the one
   // safe moment to load it again (the person is opening the app, not moving inside it).
   function reopenState(reload) {
-    // After «خروج» do not reopen/reload: the app has left, and reloading spins forever.
-    if (exiting) return;
+    // A cached restore after «خروج» is a fresh open: guards work again.
+    exiting = false;
     navGuard = guardLevel() > 0;
     dropWatcher();
     armWatcher();
@@ -574,8 +591,25 @@
       // the gesture comes back into the app; at zero they are dropped, so the back leaves the page.
       case 'nav':
         appDepth = typeof data.depth === 'number' && data.depth > 0 ? data.depth : 0;
-        if (appDepth <= 0) { dropGuards(true); }
-        else { armGuard(); }
+        if (appDepth <= 0) { dropGuards(false); }
+        else { armGuard(true); }
+        break;
+      // «خروج» on the first screen: drop our entries and go back past this page.
+      case 'exit':
+        if (exiting) break;
+        exiting = true;
+        navGuard = false;
+        draining = false;
+        dropWatcher();
+        if (backTimer) { clearTimeout(backTimer); backTimer = null; }
+        if (pingTimer) { clearTimeout(pingTimer); pingTimer = null; }
+        var n = guardLevel();
+        try {
+          if (history.length > n + 1) history.go(-(n + 1));
+          else if (n) history.go(-n);
+        } catch (e) { /* nothing to go back to */ }
+        setTimeout(function () { try { window.close(); } catch (e) { /* browser keeps the tab */ } }, 300);
+        window.setTimeout(function () { exiting = false; }, 1500);
         break;
     }
   });

@@ -1,96 +1,72 @@
-// Service Worker for Unflagged Operation PWA
-const CACHE_NAME = 'unflagged-op-v4';
-const ASSETS_TO_CACHE = [
-  '/manifest.json',
-  '/icon.svg',
-];
+// The background helper: shows a notification with sound when a message arrives, even with the app closed,
+// keeps the number on the app icon, and opens the right screen when the notification is tapped.
+// Version: 2026-11-27 fresh-page
+'use strict';
 
-// Do not activate a new version while a save is in progress: the client posts 'skip-waiting' when it is safe.
-self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS_TO_CACHE)));
+self.addEventListener('install', function () {
+  self.skipWaiting();
 });
 
-self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'skip-waiting') self.skipWaiting();
+self.addEventListener('activate', function (event) {
+  event.waitUntil(Promise.all([self.clients.claim(), self.registration.navigationPreload ? self.registration.navigationPreload.disable().catch(function () {}) : null]));
 });
 
-self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys.map((key) => {
-          if (key !== CACHE_NAME) {
-            return caches.delete(key);
-          }
-        })
-      )
-    ).then(() => self.clients.claim())
-  );
-});
-
-self.addEventListener('fetch', (event) => {
-  const url = new URL(event.request.url);
-
-  // Never cache the main page or /api/* — always fetch fresh to prevent stale versions.
-  if (event.request.method !== 'GET' || url.pathname.startsWith('/api/') || url.pathname === '/' || url.pathname === '/index.html') {
-    return;
-  }
-
+// Opening the app with no internet shows a short message instead of the browser's error page.
+// Chrome also wants a real fetch handler before it offers "install app".
+self.addEventListener('fetch', function (event) {
+  if (event.request.mode !== 'navigate') return;
   event.respondWith(
-    fetch(event.request).then((networkResponse) => {
-      if (networkResponse && networkResponse.status === 200) {
-        const responseToCache = networkResponse.clone();
-        caches.open(CACHE_NAME).then((cache) => {
-          cache.put(event.request, responseToCache);
-        });
-      }
-      return networkResponse;
-    }).catch(() => caches.match(event.request))
+    // Always ask GitHub for the newest page (a quick 304 when unchanged), so a fix shows on the next open, not 10 minutes later.
+    fetch(event.request.url, { cache: 'no-cache', credentials: 'same-origin' }).catch(function () {
+      return new Response(
+        '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:0;background:#000;color:#fff;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;text-align:center" dir="rtl"><p style="font-size:20px">مفيش نت. افتح تاني لما يرجع.</p></body>',
+        { headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+      );
+    })
   );
 });
 
-// A push that arrives while the app is closed (or in the background) is shown here;
-// without this handler the phone receives it but shows nothing and makes no sound.
-self.addEventListener('push', (event) => {
-  let data = {};
+self.addEventListener('push', function (event) {
+  var data = {};
   try {
     data = event.data ? event.data.json() : {};
-  } catch (_e) {
-    data = { notification: { title: 'Unflagged Operation', body: event.data ? event.data.text() : '' } };
+  } catch (e) {
+    data = { notification: { title: 'Unflagged', body: event.data ? event.data.text() : '' } };
   }
-  // Server sends the standard shape { web_push: 8030, notification: {...} }.
-  const n = data.notification || data;
-  const extra = n.data || {};
-  const urgent = Boolean(extra.urgent || n.require_interaction);
-  const options = {
+  // The server sends the standard shape { web_push: 8030, notification: {...} }.
+  var n = data.notification || data;
+  var extra = n.data || {};
+  var urgent = Boolean(extra.urgent || n.require_interaction);
+  var options = {
     body: String(n.body || ''),
     tag: n.tag || undefined,
-    renotify: true,
+    renotify: Boolean(n.tag),
     requireInteraction: urgent,
     silent: false,
     lang: n.lang || 'ar',
     dir: n.dir || 'rtl',
-    icon: 'icon.svg',
-    badge: 'icon.svg',
+    icon: 'icon-192.png',
+    badge: 'badge-72.png',
     vibrate: urgent ? [400, 120, 400, 120, 400] : [200, 100, 200],
     data: { navigate: n.navigate || '', open: extra.open || null },
   };
-  const jobs = [self.registration.showNotification(String(n.title || 'Unflagged Operation'), options)];
-  const badge = Number(n.app_badge);
+  var jobs = [self.registration.showNotification(String(n.title || 'Unflagged Operation'), options)];
+  var badge = Number(n.app_badge);
   if (self.navigator && self.navigator.setAppBadge && !isNaN(badge)) {
-    jobs.push((badge > 0 ? self.navigator.setAppBadge(badge) : self.navigator.clearAppBadge()).catch(() => {}));
+    jobs.push((badge > 0 ? self.navigator.setAppBadge(badge) : self.navigator.clearAppBadge()).catch(function () {}));
   }
   event.waitUntil(Promise.all(jobs));
 });
 
-self.addEventListener('notificationclick', (event) => {
+self.addEventListener('notificationclick', function (event) {
   event.notification.close();
-  const data = event.notification.data || {};
-  const scope = self.registration.scope;
-  const url = typeof data.navigate === 'string' && data.navigate.indexOf(scope) === 0 ? data.navigate : scope;
+  var data = event.notification.data || {};
+  var scope = self.registration.scope;
+  var url = typeof data.navigate === 'string' && data.navigate.indexOf(scope) === 0 ? data.navigate : scope;
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
-      for (const client of list) {
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
+      for (var i = 0; i < list.length; i++) {
+        var client = list[i];
         if (client.url.indexOf(scope) === 0 && 'focus' in client) {
           client.postMessage({ uo: 'open', target: data.open });
           return client.focus();
@@ -101,18 +77,26 @@ self.addEventListener('notificationclick', (event) => {
   );
 });
 
-// The browser renewed the notification address while the app was closed: subscribe again and tell the server.
-self.addEventListener('pushsubscriptionchange', (event) => {
-  const old = event.oldSubscription;
-  event.waitUntil((async () => {
-    try {
-      const sub = event.newSubscription
-        || await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: old?.options?.applicationServerKey });
+// The phone renewed (or dropped) its notification address while the app was closed: subscribe again
+// and tell the app the new address, so notifications keep coming without opening the app.
+self.addEventListener('pushsubscriptionchange', function (event) {
+  var old = event.oldSubscription;
+  event.waitUntil((function () {
+    var next = event.newSubscription
+      ? Promise.resolve(event.newSubscription)
+      : self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: old && old.options ? old.options.applicationServerKey : undefined });
+    return next.then(function (sub) {
       if (!old || !sub) return;
-      await fetch('/api/push/rotate', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ oldEndpoint: old.endpoint, subscription: sub.toJSON() }),
+      return caches.open('uo-config').then(function (c) { return c.match('exec-url'); }).then(function (res) {
+        return res ? res.text() : '';
+      }).then(function (execUrl) {
+        execUrl = String(execUrl || '').split('?')[0];
+        if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(execUrl)) return;
+        return fetch(execUrl, {
+          method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' },
+          body: JSON.stringify({ requests: [{ method: 'POST', path: '/api/push/rotate', body: { oldEndpoint: old.endpoint, subscription: sub.toJSON() } }] }),
+        });
       });
-    } catch { /* ignore */ }
+    }).catch(function () {});
   })());
 });
