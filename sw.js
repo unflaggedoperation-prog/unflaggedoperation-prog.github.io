@@ -1,6 +1,6 @@
 // The background helper: shows a notification with sound when a message arrives, even with the app closed,
 // keeps the number on the app icon, and opens the right screen when the notification is tapped.
-// Version: 2026-12-04 wrapper-120-pong-fix
+// Version: 2026-12-05 wrapper-120-abuse-fix
 'use strict';
 
 self.addEventListener('install', function () {
@@ -8,7 +8,11 @@ self.addEventListener('install', function () {
 });
 
 self.addEventListener('activate', function (event) {
-  event.waitUntil(Promise.all([self.clients.claim(), self.registration.navigationPreload ? self.registration.navigationPreload.disable().catch(function () {}) : null]));
+  event.waitUntil(Promise.all([
+    self.clients.claim(),
+    caches.keys().then(function (keys) { return Promise.all(keys.map(function (k) { return caches.delete(k); })); }),
+    self.registration.navigationPreload ? self.registration.navigationPreload.disable().catch(function () {}) : null
+  ]));
 });
 
 // Opening the app with no internet shows a short message instead of the browser's error page.
