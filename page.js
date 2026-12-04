@@ -189,7 +189,7 @@
     if (pingTimer) { clearTimeout(pingTimer); pingTimer = null; }
     if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; }
     showBoot();
-    try { frame.src = appSrc + (appSrc.indexOf('?') >= 0 ? '&' : '?') + 'uo=' + now; } catch (e) { /* no frame here */ }
+    try { frame.src = 'about:blank'; setTimeout(function () { frame.src = appSrc; }, 50); } catch (e) { /* no frame here */ }
   }
   function armBackWatch() {
     if (!appLastSeen || !appWindow) return; // still starting: the boot screen is up already
