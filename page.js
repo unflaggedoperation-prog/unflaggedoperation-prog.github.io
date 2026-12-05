@@ -5,6 +5,14 @@
 (function () {
   'use strict';
 
+  // Exit is a state, not a navigation. If we exited before, never auto-reopen the app.
+  try {
+    if (localStorage.getItem('uo_exited') === '1') {
+      location.replace('exited.html');
+      return;
+    }
+  } catch (e) { /* no storage: continue */ }
+
   // The Google app always runs on a page like n-abc123-0lu-script.googleusercontent.com
   var APP_ORIGIN = /^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/;
   var frame = document.getElementById('app');
@@ -456,6 +464,25 @@
     }
   }
 
+  // Exit: a state, not a navigation. Cancel server, clear stores in both layers, destroy iframe,
+  // set a persistent flag, then replace to the static exited page (no iframe, no auto-run).
+  function exitNow() {
+    if (exiting) return;
+    exiting = true;
+    // (a) cancel server best-effort
+    try { if (appWindow) appWindow.postMessage({ uo: 1, type: 'exit' }, appOrigin); } catch (e) {}
+    // (b) clear stores in both layers via postMessage (each layer clears its own)
+    try { localStorage.removeItem('uo_session'); localStorage.removeItem('uo_startup_cache_v1'); } catch (e) {}
+    try { if (self.caches) caches.keys().then(function (ks) { ks.forEach(function (k) { caches.delete(k); }); }); } catch (e) {}
+    try { if (appWindow) appWindow.postMessage({ uo: 1, type: 'clear-stores' }, appOrigin); } catch (e) {}
+    // (c) destroy iframe
+    try { if (frame) { frame.src = 'about:blank'; if (frame.parentNode) frame.parentNode.removeChild(frame); } } catch (e) {}
+    // (d) persistent exited flag
+    try { localStorage.setItem('uo_exited', '1'); } catch (e) {}
+    // (e) replace to static exited page
+    try { location.replace('exited.html'); } catch (e) { location.href = 'exited.html'; }
+  }
+
   // The opening screen above the frame goes away when the app says hello (or after a while, whatever happens).
   function hideBoot() {
     var boot = document.getElementById('boot');
@@ -608,7 +635,7 @@
           if (history.length > n + 1) history.go(-(n + 1));
           else if (n) history.go(-n);
         } catch (e) { /* nothing to go back to */ }
-        setTimeout(function () { try { window.close(); } catch (e) { /* browser keeps the tab */ } }, 300);
+        setTimeout(function () { exitNow(); }, 50);
         window.setTimeout(function () { exiting = false; }, 1500);
         break;
     }
@@ -642,18 +669,6 @@
   function leavePage() {
     if (exiting) return;
     exitNow();
-  }
-  function exitNow() {
-    if (exiting) return;
-    exiting = true;
-    navGuard = false;
-    draining = false;
-    dropWatcher();
-    if (backTimer) { clearTimeout(backTimer); backTimer = null; }
-    if (pingTimer) { clearTimeout(pingTimer); pingTimer = null; }
-    // If this page is restored from the cache later, it is a fresh open: guards work again.
-    window.setTimeout(function () { exiting = false; }, 1500);
-    // No history.back: the phone leaves the page on its own (no reload).
   }
 
   // ---- The first thing a person sees: ask for notifications with one big tap, and offer to install ----
