@@ -3,11 +3,38 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="refresh" content="0; url=https://script.google.com/macros/s/AKfycbzOmR_EDlxGOch-aNVwj4R3Uh4tyf2zoX1bqOIKJmu3/exec">
+<meta name="theme-color" content="#3a2312">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self'; frame-src 'self' https://script.google.com https://*.googleusercontent.com; base-uri 'none'; form-action 'none'">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Unflagged">
+<link rel="preconnect" href="https://script.google.com">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png" type="image/png">
 <title>Unflagged Operation</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #faf6f1; overflow: hidden; }
+  iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
+  #boot { position: fixed; inset: 0; z-index: 2; background: #faf6f1; color: #4a2e18; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; font-family: system-ui, sans-serif; transition: opacity .35s; }
+  #boot img { width: 72px; height: 72px; border-radius: 18px; }
+  #boot b { font-size: 26px; }
+  #boot i { width: 120px; height: 3px; border-radius: 3px; background: #e4d3bd; overflow: hidden; position: relative; }
+  #boot i::after { content: ''; position: absolute; inset: 0; width: 40%; background: #4a2e18; border-radius: 3px; animation: boot 1.1s ease-in-out infinite; }
+  @keyframes boot { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+</style>
 </head>
 <body>
-<p>جاري التحويل…</p>
-<script>location.replace('https://script.google.com/macros/s/AKfycbzOmR_EDlxGOch-aNVwj4R3Uh4tyf2zoX1bqOIKJmu3/exec');</script>
+<iframe
+  id="app"
+  src="https://script.google.com/macros/s/AKfycbyBphFCdu9mFI5oYt-ixkIWx05nQNIR9JsNPfwhSXBGsfEkH4QsDP0PnLeQIWIgnG7c7A/exec?v=200"
+  allow="camera; clipboard-write; fullscreen; web-share"
+  title="Unflagged Operation"></iframe>
+<div id="boot" aria-hidden="true"><img src="icon-192.png" alt=""><b>Unflagged</b><i></i></div>
+<meta name="uo-version" content="120">
+<script src="page.js?v=120"></script>
 </body>
 </html>
