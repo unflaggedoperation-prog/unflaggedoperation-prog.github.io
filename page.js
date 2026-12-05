@@ -557,7 +557,10 @@
         break;
       case 'hello':
         finishUpdateNotice();
+        break;
+      case 'app-ready':
         hideBoot();
+        break;
         if (pendingBack) { pendingBack = false; send({ type: 'back' }); }
         // The screen a tapped notification wants goes first: it must not wait for the push check below.
         if (pendingOpen) {
