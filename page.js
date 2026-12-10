@@ -123,6 +123,13 @@
   function onFrameLoad() {
     if (exiting) return;
     tapSinceBack = false; // a back into the frame's own history counts as a back for Chrome too
+    // The app inside can say hello before our frame's load event comes. If the window that just
+    // spoke still sits in this frame, it is the new app: keep it, do not put the boot back up
+    // (nothing would ever take it down again: the app stops saying hello once answered).
+    if (appWindow && appLastSeen && Date.now() - appLastSeen < 4000 && insideOurFrame(appWindow)) {
+      hideBoot();
+      return;
+    }
     showBoot();
     appWindow = null;
     appOrigin = null;
@@ -131,6 +138,25 @@
     loadTimer = setTimeout(function () { loadTimer = null; if (!exiting && !appLastSeen) recover(); }, 8000);
     // If the app still has not spoken after 10s, offer a manual reload button.
     setTimeout(ensureReloadButton, 10000);
+    bootPing();
+  }
+  // While the boot screen is up, ask every window inside our frame "are you there?" each second.
+  // An app that is already running (its hello was answered before this load) answers with a pong,
+  // and that takes the boot screen down. A silent frame changes nothing: the timers above still act.
+  var bootPingTimer = null;
+  function pingFrames(w, depth) {
+    if (!w || depth > 3) return;
+    try { w.postMessage({ uo: 1, type: 'ping' }, '*'); } catch (e) { /* gone */ }
+    try { for (var i = 0; i < w.frames.length && i < 4; i++) pingFrames(w.frames[i], depth + 1); } catch (e) { /* gone */ }
+  }
+  function bootPing() {
+    if (bootPingTimer) clearInterval(bootPingTimer);
+    var tries = 0;
+    bootPingTimer = setInterval(function () {
+      tries++;
+      if (exiting || !document.getElementById('boot') || tries > 20 || !frame) { clearInterval(bootPingTimer); bootPingTimer = null; return; }
+      pingFrames(frame.contentWindow, 0);
+    }, 1000);
   }
   if (frame) frame.addEventListener('load', onFrameLoad);
   // A tap on this page itself (the boot screen, the notification ask) arms the guards too.
@@ -208,6 +234,10 @@
       frame.parentNode.replaceChild(fresh, frame);
       frame = fresh;
     } catch (e) { /* no frame here */ }
+    // A frame that hangs never fires load, so onFrameLoad's timers never start: the boot screen
+    // stayed up with no way out. The reload button and the "are you there?" pings start here too.
+    setTimeout(ensureReloadButton, 10000);
+    bootPing();
   }
   function armBackWatch() {
     if (!appLastSeen || !appWindow) return; // still starting: the boot screen is up already
@@ -280,7 +310,7 @@
   if (params.has('open')) history.replaceState(null, '', location.pathname);
 
   var swReady = 'serviceWorker' in navigator
-    ? navigator.serviceWorker.register('sw.js?v=3', { scope: './' }).then(function () { return navigator.serviceWorker.ready; })
+    ? navigator.serviceWorker.register('sw.js?v=5', { scope: './' }).then(function () { return navigator.serviceWorker.ready; })
     : Promise.reject(new Error('no service worker'));
   swReady.catch(function () {});
 
@@ -552,6 +582,9 @@
     appWindow = event.source;
     appOrigin = event.origin;
     appSpoke();
+    // Any word from a live app means it is on screen: the boot screen goes. (A pong saying the
+    // screen is empty is the one exception; the app may still be drawing.)
+    if (!(data.type === 'pong' && data.alive === false)) hideBoot();
     switch (data.type) {
       // The app answered the back: with something closed, our entry goes back on (the app stays
       // open); with nothing left, this page leaves at once instead of reloading the frame.
@@ -571,7 +604,9 @@
       // Answer to our "still there?" check on a return: appSpoke() above already cleared the timer.
       // A frame whose JavaScript is alive but whose screen has vanished is a white screen too.
       case 'pong':
-        if (data.alive === false) recover();
+        // While the boot screen is up the app may still be drawing: an empty answer then is not a
+        // dead frame (the boot timers handle a real hang).
+        if (data.alive === false && !document.getElementById('boot')) recover();
         break;
       // The app's hello must be answered: without the answer the app thinks there is no cafe page
       // (no push, no badge, no photo viewer back) and the boot screen stayed up for 15 s.
