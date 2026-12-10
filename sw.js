@@ -1,4 +1,4 @@
-// Version: 2026-12-10 swipe-real-icon-v3
+// Version: 2026-12-10 purge-v4 (new bytes: phones on v2/v3 install this, purge caches, take over)
 'use strict';
 
 self.addEventListener('install', function () {
