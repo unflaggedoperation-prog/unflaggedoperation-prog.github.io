@@ -1,4 +1,4 @@
-// Version: 2026-12-05 exit-reload-v1
+// Version: 2026-12-10 swipe-real-icon-v3
 'use strict';
 
 self.addEventListener('install', function () {

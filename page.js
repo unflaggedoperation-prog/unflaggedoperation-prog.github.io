@@ -6,8 +6,12 @@
   'use strict';
 
   // Exit is a state, not a navigation. If we exited before, never auto-reopen the app.
+  // The flag lives in sessionStorage: it stops a reload loop right after «خروج», but a fresh open from
+  // the icon (a new window) starts the app again. The old lasting flag in localStorage locked the app
+  // on exited.html for good, so it is removed.
+  try { localStorage.removeItem('uo_exited'); } catch (e) { /* no storage */ }
   try {
-    if (localStorage.getItem('uo_exited') === '1') {
+    if (sessionStorage.getItem('uo_exited') === '1') {
       location.replace('exited.html');
       return;
     }
@@ -34,13 +38,6 @@
     requestAnimationFrame(function () { t.style.opacity = '1'; });
     setTimeout(function () { t.style.opacity = '0'; setTimeout(function () { t.remove(); }, 300); }, 2000);
   }
-  // A few entries of ours on top, so even several fast swipes in a row land on one of them and
-  // never reach the frame's own history (that is what loaded for long, then went white).
-  var GUARDS = 3;
-  function guardLevel() {
-    var s = history.state;
-    return s && typeof s.uoNav === 'number' ? s.uoNav : 0;
-  }
   // Chrome lets the phone's back skip any entry a page pushed without a tap first (its guard against
   // pages that trap the back). Such guards were skipped: the back went into the frame's own history
   // (flicker, then white) or out of the page, and «leave the app?» never came. So guards go in only
@@ -50,27 +47,33 @@
     var ua = navigator.userActivation;
     return ua ? ua.isActive : true;
   }
-  // A few entries of ours on top, so even several fast swipes in a row land on one of them and
-  // never reach the frame's own history (that is what loaded for long, then went white). Pushed only
-  // while a tap is fresh: Chrome skips guards pushed without one.
-  var GUARDS = 3;
+  // Many entries of ours on top: each back uses one, and none is put back until the next tap.
+  // Chrome's rule (history manipulation intervention): if this page adds an entry without a tap, ALL
+  // its entries become skippable, and the phone's back then leaves the installed app at once. After
+  // a back, an earlier tap no longer counts. So entries go in only right after a tap that came after
+  // the last back (a tap in the app counts: it tells us at once). 30 backs in a row without touching
+  // the screen stay inside the app; any tap refills them.
+  var GUARDS = 30;
   function guardLevel() {
     var st = history.state;
     return st && typeof st.uoNav === 'number' ? st.uoNav : 0;
   }
-  function ensureGuard(force) {
-    if (exiting) return;
-    if (!force && !tapFresh()) return;
+  var tapSinceBack = false; // a tap after the last back: Chrome honours entries pushed now
+  function ensureGuard() {
+    if (exiting || !tapSinceBack || !tapFresh()) return;
     try {
       for (var n = guardLevel(); n < GUARDS; n++) history.pushState({ uoNav: n + 1 }, '');
       navGuard = true;
     } catch (e) { /* no history here */ }
   }
-  function armGuard(force) {
+  // Called on every tap (this page's or the app's). Other callers only top up while that tap is fresh.
+  function noteTap() {
+    if (tapFresh()) tapSinceBack = true;
+    armGuard();
+  }
+  function armGuard() {
     if (exiting) return;
-    if (appDepth <= 0 && !viewerOpen) { navGuard = false; return; }
-    ensureGuard(force);
-    navGuard = true;
+    ensureGuard();
     armWatcher();
   }
   // Our extra entries leave one at a time, each waiting for the back before it. A jump of several at
@@ -119,6 +122,7 @@
   // not reach this page, so watch the frame itself: no hello after a load means it is not the app.
   function onFrameLoad() {
     if (exiting) return;
+    tapSinceBack = false; // a back into the frame's own history counts as a back for Chrome too
     showBoot();
     appWindow = null;
     appOrigin = null;
@@ -130,8 +134,8 @@
   }
   if (frame) frame.addEventListener('load', onFrameLoad);
   // A tap on this page itself (the boot screen, the notification ask) arms the guards too.
-  window.addEventListener('pointerdown', armGuard, true);
-  window.addEventListener('keydown', armGuard, true);
+  window.addEventListener('pointerdown', noteTap, true);
+  window.addEventListener('keydown', noteTap, true);
 
   // Newer Android Chrome sends the back to a close watcher first, before the history: no entry is
   // used up, so the back always comes to the app. Older phones fall back to the guards above.
@@ -144,7 +148,7 @@
       watcher.onclose = function () {
         watcher = null;
         armWatcher();
-        phoneBack();
+        onPhoneBack();
       };
     } catch (e) { watcher = null; }
   }
@@ -197,7 +201,13 @@
     if (pingTimer) { clearTimeout(pingTimer); pingTimer = null; }
     if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; }
     showBoot();
-    try { frame.src = 'about:blank'; setTimeout(function () { frame.src = appSrc; }, 50); } catch (e) { /* no frame here */ }
+    try {
+      var fresh = frame.cloneNode(false);
+      fresh.setAttribute('src', appSrc);
+      fresh.addEventListener('load', onFrameLoad);
+      frame.parentNode.replaceChild(fresh, frame);
+      frame = fresh;
+    } catch (e) { /* no frame here */ }
   }
   function armBackWatch() {
     if (!appLastSeen || !appWindow) return; // still starting: the boot screen is up already
@@ -270,7 +280,7 @@
   if (params.has('open')) history.replaceState(null, '', location.pathname);
 
   var swReady = 'serviceWorker' in navigator
-    ? navigator.serviceWorker.register('sw.js?v=2', { scope: './' }).then(function () { return navigator.serviceWorker.ready; })
+    ? navigator.serviceWorker.register('sw.js?v=3', { scope: './' }).then(function () { return navigator.serviceWorker.ready; })
     : Promise.reject(new Error('no service worker'));
   swReady.catch(function () {});
 
@@ -477,10 +487,14 @@
     try { if (appWindow) appWindow.postMessage({ uo: 1, type: 'clear-stores' }, appOrigin); } catch (e) {}
     // (c) destroy iframe
     try { if (frame) { frame.src = 'about:blank'; if (frame.parentNode) frame.parentNode.removeChild(frame); } } catch (e) {}
-    // (d) persistent exited flag
-    try { localStorage.setItem('uo_exited', '1'); } catch (e) {}
-    // (e) replace to static exited page
-    try { location.replace('exited.html'); } catch (e) { location.href = 'exited.html'; }
+    dropWatcher();
+    // (d) exited flag for this window only (a fresh open from the icon starts the app again)
+    try { sessionStorage.setItem('uo_exited', '1'); } catch (e) {}
+    // (e) an installed app may close itself; if the phone refuses, the static exited page
+    try { window.close(); } catch (e) { /* not allowed here */ }
+    setTimeout(function () {
+      try { location.replace('exited.html'); } catch (e) { location.href = 'exited.html'; }
+    }, 200);
   }
 
   // The opening screen above the frame goes away when the app says hello (or after a while, whatever happens).
@@ -543,24 +557,30 @@
       // open); with nothing left, this page leaves at once instead of reloading the frame.
       case 'backed':
         if (backTimer) { clearTimeout(backTimer); backTimer = null; }
-        if (data.handled) armGuard(true);
+        if (data.handled) armGuard();
         else leavePage();
         break;
       // A tap in the app: the tap is fresh here too, so the guards can go in now.
       case 'tap':
-        armGuard();
+        noteTap();
+        break;
+      // The app caught the phone's back itself (its own close watcher): same path as ours.
+      case 'phone-back':
+        onPhoneBack();
         break;
       // Answer to our "still there?" check on a return: appSpoke() above already cleared the timer.
       // A frame whose JavaScript is alive but whose screen has vanished is a white screen too.
       case 'pong':
         if (data.alive === false) recover();
         break;
-      case 'hello':
-        finishUpdateNotice();
-        break;
+      // The app's hello must be answered: without the answer the app thinks there is no cafe page
+      // (no push, no badge, no photo viewer back) and the boot screen stayed up for 15 s.
       case 'app-ready':
         hideBoot();
         break;
+      case 'hello':
+        finishUpdateNotice();
+        hideBoot();
         if (pendingBack) { pendingBack = false; send({ type: 'back' }); }
         // The screen a tapped notification wants goes first: it must not wait for the push check below.
         if (pendingOpen) {
@@ -621,25 +641,13 @@
       // the gesture comes back into the app; at zero they are dropped, so the back leaves the page.
       case 'nav':
         appDepth = typeof data.depth === 'number' && data.depth > 0 ? data.depth : 0;
-        if (appDepth <= 0) { dropGuards(false); }
-        else { armGuard(true); }
+        armGuard();
         break;
       // «خروج» on the first screen: drop our entries and go back past this page.
       case 'exit':
-        if (exiting) break;
-        exiting = true;
-        navGuard = false;
-        draining = false;
-        dropWatcher();
         if (backTimer) { clearTimeout(backTimer); backTimer = null; }
         if (pingTimer) { clearTimeout(pingTimer); pingTimer = null; }
-        var n = guardLevel();
-        try {
-          if (history.length > n + 1) history.go(-(n + 1));
-          else if (n) history.go(-n);
-        } catch (e) { /* nothing to go back to */ }
-        setTimeout(function () { exitNow(); }, 50);
-        window.setTimeout(function () { exiting = false; }, 1500);
+        exitNow();
         break;
     }
   });
@@ -654,17 +662,25 @@
     armBackWatch();
     send({ type: 'back' });
   }
-  window.addEventListener('popstate', function () {
+  // Every phone back, from the history or from the close watcher. On the first screen: press again
+  // within 2 s to exit (Google Play style). Inside a screen the app goes back one step.
+  var exitPendingTimer = null;
+  function onPhoneBack() {
     if (exiting) return;
-    // On the first screen: double-tap to exit (Google Play style).
     if (appDepth <= 0 && !viewerOpen) {
       if (exitPending) { exitNow(); return; }
       exitPending = true;
-      showToast('اضغط رجوع مرة أخرى للخروج');
-      setTimeout(function () { exitPending = false; }, 2000);
+      showToast('اضغط تاني للخروج');
+      if (exitPendingTimer) clearTimeout(exitPendingTimer);
+      exitPendingTimer = setTimeout(function () { exitPending = false; }, 2000);
       return;
     }
     phoneBack();
+  }
+  window.addEventListener('popstate', function () {
+    // After a back Chrome no longer honours the earlier tap: nothing is pushed until the next one.
+    tapSinceBack = false;
+    onPhoneBack();
   });
 
   // Nothing inside the app to go back to: leave this page for the phone's home (or the page before).

@@ -16,6 +16,6 @@
 <body>
 <h1>خرجت من التطبيق</h1>
 <p>أقفل التطبيق من Recents (التطبيقات المفتوحة) ثم أعد فتحه لتسجيل الدخول.</p>
-<button onclick="location.href='index.html'">سجّل دخول تاني</button>
+<button onclick="try{sessionStorage.removeItem('uo_exited');localStorage.removeItem('uo_exited')}catch(e){}location.replace('index.html')">سجّل دخول تاني</button>
 </body>
 </html>
