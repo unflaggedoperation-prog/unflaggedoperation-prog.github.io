@@ -10,10 +10,17 @@
   // the icon (a new window) starts the app again. The old lasting flag in localStorage locked the app
   // on exited.html for good, so it is removed.
   try { localStorage.removeItem('uo_exited'); } catch (e) { /* no storage */ }
+  // A tap on the icon that lands in an exited window (the phone keeps it alive) is a navigation, not a reload:
+  // it clears the flag and starts the app. Only a reload / back inside the exited window keeps it parked.
   try {
     if (sessionStorage.getItem('uo_exited') === '1') {
-      location.replace('exited.html');
-      return;
+      var navType = '';
+      try { navType = (performance.getEntriesByType('navigation')[0] || {}).type || ''; } catch (e) { /* old browser */ }
+      if (navType === 'reload' || navType === 'back_forward') {
+        location.replace('exited.html');
+        return;
+      }
+      sessionStorage.removeItem('uo_exited');
     }
   } catch (e) { /* no storage: continue */ }
 
@@ -310,7 +317,7 @@
   if (params.has('open')) history.replaceState(null, '', location.pathname);
 
   var swReady = 'serviceWorker' in navigator
-    ? navigator.serviceWorker.register('sw.js?v=5', { scope: './' }).then(function () { return navigator.serviceWorker.ready; })
+    ? navigator.serviceWorker.register('sw.js?v=6', { scope: './' }).then(function () { return navigator.serviceWorker.ready; })
     : Promise.reject(new Error('no service worker'));
   swReady.catch(function () {});
 
@@ -513,7 +520,7 @@
     try { if (appWindow) appWindow.postMessage({ uo: 1, type: 'exit' }, appOrigin); } catch (e) {}
     // (b) clear stores in both layers via postMessage (each layer clears its own)
     try { localStorage.removeItem('uo_session'); localStorage.removeItem('uo_startup_cache_v1'); } catch (e) {}
-    try { if (self.caches) caches.keys().then(function (ks) { ks.forEach(function (k) { caches.delete(k); }); }); } catch (e) {}
+    try { if (self.caches) caches.keys().then(function (ks) { ks.forEach(function (k) { if (k !== 'uo-shell-v6') caches.delete(k); }); }); } catch (e) {}
     try { if (appWindow) appWindow.postMessage({ uo: 1, type: 'clear-stores' }, appOrigin); } catch (e) {}
     // (c) destroy iframe
     try { if (frame) { frame.src = 'about:blank'; if (frame.parentNode) frame.parentNode.removeChild(frame); } } catch (e) {}
@@ -885,7 +892,7 @@
     if (!installEvent || standalone || bar || installDismissed() || cardState() === 'ask') return;
     bar = el('div', 'position:fixed;left:12px;right:12px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:15;background:#fff;color:#1c1917;border-radius:16px;padding:10px 12px;display:flex;align-items:center;gap:10px;box-shadow:0 6px 24px rgba(0,0,0,.35);font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif');
     bar.id = 'uo-install-bar';
-    bar.appendChild(el('span', 'flex:1;font-size:16px;font-weight:700', 'ثبّت التطبيق على موبايلك'));
+    bar.appendChild(el('span', 'flex:1;font-size:16px;font-weight:700', 'تثبيت التطبيق'));
     var yes = el('button', 'min-height:40px;padding:0 18px;border:0;border-radius:12px;background:#78350f;color:#fff;font-size:16px;font-weight:700;font-family:inherit', 'ثبّت');
     yes.id = 'uo-install-yes';
     yes.addEventListener('click', runInstall);

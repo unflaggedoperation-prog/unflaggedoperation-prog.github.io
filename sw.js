@@ -1,33 +1,76 @@
 // The background helper: shows a notification with sound when a message arrives, even with the app closed,
 // keeps the number on the app icon, and opens the right screen when the notification is tapped.
-// Version: 2026-12-10 push-restore-v5 (v4 + the full push/tap/renew handlers that 864c098 dropped)
+// Version: 2026-12-10 launch-v6 (instant launch from cache, never hangs; push handlers as v5)
 'use strict';
 
 self.addEventListener('install', function () {
   self.skipWaiting();
 });
 
-// Old caches go (a stale page was the stuck screen); the app's address for renewing push stays.
+// The page shell (index/exited/scan html) is kept in a cache so a launch from the icon answers at once,
+// even on a slow or dead network. Other caches go (a stale page was the stuck screen); the app's address
+// for renewing push (uo-config) stays.
+var SHELL = 'uo-shell-v6';
+var SHELL_FILES = ['index.html', 'exited.html', 'scan.html'];
+var NET_WAIT = 3500; // no cached copy: wait this long for the network, then show the short message
+
+self.addEventListener('install', function (event) {
+  self.skipWaiting();
+  // best effort: a failed warm-up must never block the install
+  event.waitUntil(caches.open(SHELL).then(function (c) {
+    return Promise.all(SHELL_FILES.map(function (f) {
+      return fetch(new Request(f, { cache: 'reload' })).then(function (r) { if (r.ok) return c.put(shellKey(new URL(f, self.registration.scope).href), r); }).catch(function () {});
+    }));
+  }).catch(function () {}));
+});
+
 self.addEventListener('activate', function (event) {
   event.waitUntil(Promise.all([
     self.clients.claim(),
-    caches.keys().then(function (keys) { return Promise.all(keys.filter(function (k) { return k !== 'uo-config'; }).map(function (k) { return caches.delete(k); })); }),
+    caches.keys().then(function (keys) { return Promise.all(keys.filter(function (k) { return k !== 'uo-config' && k !== SHELL; }).map(function (k) { return caches.delete(k); })); }),
     self.registration.navigationPreload ? self.registration.navigationPreload.disable().catch(function () {}) : null
   ]));
 });
 
-// HTML: network-first, never cached, never script.google.com. With no internet a short message
-// shows instead of the browser's error page (Chrome also wants a real fetch handler to offer "install").
+// One cache key per page: no query, no hash, and the folder address means index.html.
+function shellKey(href) {
+  var u = new URL(href);
+  var p = u.pathname;
+  if (p.charAt(p.length - 1) === '/') p += 'index.html';
+  return u.origin + p;
+}
+
+var OFFLINE = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:0;background:#000;color:#fff;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;text-align:center" dir="rtl"><p style="font-size:20px">مفيش نت. افتح تاني لما يرجع.</p></body>';
+function offlineResponse() { return new Response(OFFLINE, { headers: { 'Content-Type': 'text/html; charset=utf-8' } }); }
+
+// Fetch a page from the network and keep a copy for the next launch.
+function refresh(request, key) {
+  return fetch(request.url, { cache: 'no-cache', credentials: 'same-origin' }).then(function (res) {
+    if (res && res.ok) {
+      var copy = res.clone();
+      caches.open(SHELL).then(function (c) { return c.put(key, copy); }).catch(function () {});
+    }
+    return res;
+  });
+}
+
+// Pages: a cached copy answers at once and the network renews it for the next launch (never script.google.com).
+// No copy yet (first run, or just after an update): the network, but never longer than NET_WAIT.
 self.addEventListener('fetch', function (event) {
   var url = event.request.url;
   if (url.indexOf('script.google.com') >= 0) return; // let browser handle
   if (event.request.mode !== 'navigate') return;
+  if (url.indexOf(self.registration.scope) !== 0) return;
+  var key = shellKey(url);
   event.respondWith(
-    fetch(event.request.url, { cache: 'no-cache', credentials: 'same-origin' }).catch(function () {
-      return new Response(
-        '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:0;background:#000;color:#fff;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;text-align:center" dir="rtl"><p style="font-size:20px">مفيش نت. افتح تاني لما يرجع.</p></body>',
-        { headers: { 'Content-Type': 'text/html; charset=utf-8' } }
-      );
+    caches.open(SHELL).then(function (c) { return c.match(key); }).catch(function () { return null; }).then(function (cached) {
+      var net = refresh(event.request, key);
+      if (cached) {
+        event.waitUntil(net.catch(function () {}));
+        return cached;
+      }
+      var timeout = new Promise(function (resolve) { setTimeout(function () { resolve(offlineResponse()); }, NET_WAIT); });
+      return Promise.race([net.catch(offlineResponse), timeout]);
     })
   );
 });
