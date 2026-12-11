@@ -168,6 +168,9 @@
   if (frame) frame.addEventListener('load', onFrameLoad);
   // A tap on this page itself (the boot screen, the notification ask) arms the guards too.
   window.addEventListener('pointerdown', noteTap, true);
+  // A finger gives the activation on lifting, not on touching down (HTML activation-triggering events).
+  window.addEventListener('pointerup', noteTap, true);
+  window.addEventListener('touchend', noteTap, true);
   window.addEventListener('keydown', noteTap, true);
 
   // Newer Android Chrome sends the back to a close watcher first, before the history: no entry is
@@ -709,6 +712,15 @@
   var exitPendingTimer = null;
   function onPhoneBack() {
     if (exiting) return;
+    // The camera is the top layer: the back closes it, exactly like its «إلغاء», and nothing else.
+    // It must never reach the app as a screen back (that took the person to the home screen).
+    if (scanFrame) {
+      var id = scanId;
+      closeScan();
+      send({ type: 'scan-result', id: id, file: null });
+      armGuard();
+      return;
+    }
     if (appDepth <= 0 && !viewerOpen) {
       if (exitPending) { exitNow(); return; }
       exitPending = true;
