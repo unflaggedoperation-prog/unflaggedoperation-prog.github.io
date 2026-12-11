@@ -1,0 +1,1 @@
+var e=e=>{if(!e)return``;let t=new Date(e);if(Number.isNaN(t.getTime()))return``;let n=new Intl.DateTimeFormat(`en-GB`,{timeZone:`Asia/Riyadh`,day:`2-digit`,month:`2-digit`,hour:`2-digit`,minute:`2-digit`,hourCycle:`h23`}).formatToParts(t),r=e=>n.find(t=>t.type===e)?.value||``;return`${r(`day`)}/${r(`month`)} ${r(`hour`)}:${r(`minute`)}`};export{e as t};

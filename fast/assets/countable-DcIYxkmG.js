@@ -1,0 +1,1 @@
+function e(e){return!e||e.isActive===!1?!1:typeof e.inCount==`boolean`?e.inCount:!(Number(e.sellingPrice)>0)}export{e as t};
