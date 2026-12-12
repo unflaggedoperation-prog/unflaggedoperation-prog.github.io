@@ -10,7 +10,7 @@ self.addEventListener('install', function () {
 // The page shell (index/exited/scan html) is kept in a cache so a launch from the icon answers at once,
 // even on a slow or dead network. Other caches go (a stale page was the stuck screen); the app's address
 // for renewing push (uo-config) stays.
-var SHELL = 'uo-shell-v6';
+var SHELL = 'uo-shell-v7';
 var SHELL_FILES = ['index.html', 'exited.html', 'scan.html'];
 var NET_WAIT = 3500; // no cached copy: wait this long for the network, then show the short message
 
