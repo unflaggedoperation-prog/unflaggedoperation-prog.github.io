@@ -325,7 +325,7 @@
   if (params.has('open')) history.replaceState(null, '', location.pathname);
 
   var swReady = 'serviceWorker' in navigator
-    ? navigator.serviceWorker.register('sw.js?v=7', { scope: './' }).then(function () { return navigator.serviceWorker.ready; })
+    ? navigator.serviceWorker.register('sw.js?v=8', { scope: './' }).then(function () { return navigator.serviceWorker.ready; })
     : Promise.reject(new Error('no service worker'));
   swReady.catch(function () {});
 
@@ -528,7 +528,7 @@
     try { if (appWindow) appWindow.postMessage({ uo: 1, type: 'exit' }, appOrigin); } catch (e) {}
     // (b) clear stores in both layers via postMessage (each layer clears its own)
     try { localStorage.removeItem('uo_session'); localStorage.removeItem('uo_startup_cache_v1'); } catch (e) {}
-    try { if (self.caches) caches.keys().then(function (ks) { ks.forEach(function (k) { if (k !== 'uo-shell-v10') caches.delete(k); }); }); } catch (e) {}
+    try { if (self.caches) caches.keys().then(function (ks) { ks.forEach(function (k) { if (k !== 'uo-shell-v11') caches.delete(k); }); }); } catch (e) {}
     try { if (appWindow) appWindow.postMessage({ uo: 1, type: 'clear-stores' }, appOrigin); } catch (e) {}
     // (c) destroy iframe
     try { if (frame) { frame.src = 'about:blank'; if (frame.parentNode) frame.parentNode.removeChild(frame); } } catch (e) {}
