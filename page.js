@@ -701,8 +701,12 @@
   // app is told, exactly like its own back button: it closes the photo, the layer on top, or goes
   // back one screen; on the first screen it stays.
   // Nothing here reloads or moves the frame: the app is only told.
+  var viewerClearTimer = null;
   function phoneBack() {
-    viewerOpen = false;
+    // Keep viewerOpen until the app confirms the close ('viewer-close'), so a second signal for the
+    // same press (close watcher AND history pop) cannot be read as "nothing open" and leave the app.
+    if (viewerClearTimer) clearTimeout(viewerClearTimer);
+    viewerClearTimer = setTimeout(function () { viewerOpen = false; }, 1500);
     if (!appWindow) { pendingBack = true; return; }
     armBackWatch();
     send({ type: 'back' });
@@ -710,8 +714,13 @@
   // Every phone back, from the history or from the close watcher. On the first screen: press again
   // within 2 s to exit (Google Play style). Inside a screen the app goes back one step.
   var exitPendingTimer = null;
+  var lastBackAt = 0;
   function onPhoneBack() {
     if (exiting) return;
+    // One press can arrive twice (close watcher + history pop on some Android builds): count it once.
+    var now = Date.now();
+    if (now - lastBackAt < 400) return;
+    lastBackAt = now;
     // The camera is the top layer: the back closes it, exactly like its «إلغاء», and nothing else.
     // It must never reach the app as a screen back (that took the person to the home screen).
     if (scanFrame) {
