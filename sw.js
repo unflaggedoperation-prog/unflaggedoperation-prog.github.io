@@ -1,6 +1,6 @@
 // The background helper: shows a notification with sound when a message arrives, even with the app closed,
 // keeps the number on the app icon, and opens the right screen when the notification is tapped.
-// Version: 2026-12-10 launch-v6 (instant launch from cache, never hangs; push handlers as v5)
+// Version: 2026-12-13 launch-v7 (shell v10: hard-refresh support on the cafe page)
 'use strict';
 
 self.addEventListener('install', function () {
@@ -10,7 +10,7 @@ self.addEventListener('install', function () {
 // The page shell (index/exited/scan html) is kept in a cache so a launch from the icon answers at once,
 // even on a slow or dead network. Other caches go (a stale page was the stuck screen); the app's address
 // for renewing push (uo-config) stays.
-var SHELL = 'uo-shell-v9';
+var SHELL = 'uo-shell-v10';
 var SHELL_FILES = ['index.html', 'exited.html', 'scan.html'];
 var NET_WAIT = 3500; // no cached copy: wait this long for the network, then show the short message
 

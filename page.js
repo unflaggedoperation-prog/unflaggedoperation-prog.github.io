@@ -202,6 +202,10 @@
   // the frame on its empty first page. That is the stuck white screen after closing and reopening.
   // The frame is on Google's address, so its location cannot be read here; a cached restore is the one
   // safe moment to load it again (the person is opening the app, not moving inside it).
+  // A reload must really come from the network: a stamp on the address keeps any cached copy out.
+  function freshAppSrc() {
+    return appSrc + (appSrc.indexOf('?') >= 0 ? '&' : '?') + '_uo_refresh=' + Date.now();
+  }
   function reopenState(reload) {
     // A cached restore after «خروج» is a fresh open: guards work again.
     exiting = false;
@@ -209,7 +213,7 @@
     dropWatcher();
     armWatcher();
     if (reload && frame) {
-      try { frame.src = appSrc; } catch (e) { /* no frame here */ }
+      try { frame.src = freshAppSrc(); } catch (e) { /* no frame here */ }
     }
   }
 
@@ -240,7 +244,7 @@
     showBoot();
     try {
       var fresh = frame.cloneNode(false);
-      fresh.setAttribute('src', appSrc);
+      fresh.setAttribute('src', freshAppSrc());
       fresh.addEventListener('load', onFrameLoad);
       frame.parentNode.replaceChild(fresh, frame);
       frame = fresh;
@@ -321,7 +325,7 @@
   if (params.has('open')) history.replaceState(null, '', location.pathname);
 
   var swReady = 'serviceWorker' in navigator
-    ? navigator.serviceWorker.register('sw.js?v=6', { scope: './' }).then(function () { return navigator.serviceWorker.ready; })
+    ? navigator.serviceWorker.register('sw.js?v=7', { scope: './' }).then(function () { return navigator.serviceWorker.ready; })
     : Promise.reject(new Error('no service worker'));
   swReady.catch(function () {});
 
@@ -524,7 +528,7 @@
     try { if (appWindow) appWindow.postMessage({ uo: 1, type: 'exit' }, appOrigin); } catch (e) {}
     // (b) clear stores in both layers via postMessage (each layer clears its own)
     try { localStorage.removeItem('uo_session'); localStorage.removeItem('uo_startup_cache_v1'); } catch (e) {}
-    try { if (self.caches) caches.keys().then(function (ks) { ks.forEach(function (k) { if (k !== 'uo-shell-v6') caches.delete(k); }); }); } catch (e) {}
+    try { if (self.caches) caches.keys().then(function (ks) { ks.forEach(function (k) { if (k !== 'uo-shell-v10') caches.delete(k); }); }); } catch (e) {}
     try { if (appWindow) appWindow.postMessage({ uo: 1, type: 'clear-stores' }, appOrigin); } catch (e) {}
     // (c) destroy iframe
     try { if (frame) { frame.src = 'about:blank'; if (frame.parentNode) frame.parentNode.removeChild(frame); } } catch (e) {}
@@ -639,6 +643,11 @@
         break;
       case 'status':
         info().then(function (i) { send({ type: 'status', info: i }); });
+        break;
+      // The header refresh button: load the app again from the network, stamp and all.
+      case 'hard-refresh':
+        send({ type: 'hard-refresh-ack', ok: true });
+        recover(true);
         break;
       case 'scan-open':
         openScan(data.mode, data.id);
