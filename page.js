@@ -98,6 +98,7 @@
   }
   var exiting = false;   // no exit message any more: kept so the reload guards stay harmless
   var appDepth = 0;      // how much the app says there is to go back to inside it
+  var lastNavAt = Date.now(); // when the app last reported that depth (a stale 0 may just be a lost message)
   var pendingBack = false; // a back that came before the app was ready
   var appSrc = frame ? frame.getAttribute('src') : '';
   var bootNode = document.getElementById('boot');
@@ -686,6 +687,7 @@
       // the gesture comes back into the app; at zero they are dropped, so the back leaves the page.
       case 'nav':
         appDepth = typeof data.depth === 'number' && data.depth > 0 ? data.depth : 0;
+        lastNavAt = Date.now();
         armGuard();
         break;
       // «خروج» on the first screen: drop our entries and go back past this page.
@@ -728,6 +730,12 @@
       closeScan();
       send({ type: 'scan-result', id: id, file: null });
       armGuard();
+      return;
+    }
+    if (appDepth <= 0 && !viewerOpen && Date.now() - lastNavAt > 3000) {
+      // The last depth report is old: it may have been lost, so let the app itself decide
+      // (its layers, its screen stack, or its own «leave?» question) instead of leaving here.
+      phoneBack();
       return;
     }
     if (appDepth <= 0 && !viewerOpen) {
