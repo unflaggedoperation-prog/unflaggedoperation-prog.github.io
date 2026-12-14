@@ -325,7 +325,7 @@
   if (params.has('open')) history.replaceState(null, '', location.pathname);
 
   var swReady = 'serviceWorker' in navigator
-    ? navigator.serviceWorker.register('sw.js?v=8', { scope: './' }).then(function () { return navigator.serviceWorker.ready; })
+    ? navigator.serviceWorker.register('sw.js?v=9', { scope: './' }).then(function () { return navigator.serviceWorker.ready; })
     : Promise.reject(new Error('no service worker'));
   swReady.catch(function () {});
 

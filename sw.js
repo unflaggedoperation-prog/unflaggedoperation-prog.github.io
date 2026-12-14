@@ -10,7 +10,7 @@ self.addEventListener('install', function () {
 // The page shell (index/exited/scan html) is kept in a cache so a launch from the icon answers at once,
 // even on a slow or dead network. Other caches go (a stale page was the stuck screen); the app's address
 // for renewing push (uo-config) stays.
-var SHELL = 'uo-shell-v11';
+var SHELL = 'uo-shell-v12';
 var SHELL_FILES = ['index.html', 'exited.html', 'scan.html'];
 var NET_WAIT = 3500; // no cached copy: wait this long for the network, then show the short message
 
@@ -85,6 +85,14 @@ self.addEventListener('push', function (event) {
   // The server sends the standard shape { web_push: 8030, notification: {...} }.
   var n = data.notification || data;
   var extra = n.data || {};
+  // A finished sync clears the code notification still sitting on the phone (same tag): close it, show nothing.
+  if (extra.clearTag) {
+    var clearJobs = [self.registration.getNotifications({ tag: String(extra.clearTag) }).then(function (list) { list.forEach(function (x) { try { x.close(); } catch (e) {} }); }).catch(function () {})];
+    var clearBadge = Number(n.app_badge);
+    if (self.navigator && self.navigator.setAppBadge && !isNaN(clearBadge)) clearJobs.push((clearBadge > 0 ? self.navigator.setAppBadge(clearBadge) : self.navigator.clearAppBadge()).catch(function () {}));
+    event.waitUntil(Promise.all(clearJobs));
+    return;
+  }
   var urgent = Boolean(extra.urgent || n.require_interaction);
   var options = {
     body: String(n.body || ''),
