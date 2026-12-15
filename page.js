@@ -258,14 +258,16 @@
     if (!appLastSeen || !appWindow) return; // still starting: the boot screen is up already
     if (backTimer) clearTimeout(backTimer);
     // The app is allowed to be busy after a back (a heavy screen drawn again). Ask it whether it is
-    // still there before reloading it: a reload here was the white flash on a slow phone.
-    backTimer = setTimeout(function () { backTimer = null; probeAlive(6000); }, 2500);
+    // still there before reloading it: a reload here was the white flash on a slow phone. The wait is
+    // generous on purpose: a cold Google frame on a slow phone can take seconds just to wake and answer,
+    // and reloading it for answering late is the white-screen-and-restart people actually see.
+    backTimer = setTimeout(function () { backTimer = null; probeAlive(10000); }, 4000);
   }
   function probeAlive(grace) {
     if (exiting || !frame) return;
     if (!appWindow || !appOrigin) return recover();
     if (pingTimer) clearTimeout(pingTimer);
-    pingTimer = setTimeout(function () { pingTimer = null; recover(); }, grace || 2200);
+    pingTimer = setTimeout(function () { pingTimer = null; recover(); }, grace || 9000);
     // The app sits inside Google's frame, deeper than our iframe: use the window that spoke last.
     try { appWindow.postMessage({ uo: 1, type: 'ping' }, appOrigin); }
     catch (e) { recover(); }
