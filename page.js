@@ -109,23 +109,22 @@
     holder.innerHTML = bootHtml;
     document.body.appendChild(holder.firstChild);
   }
-  // If the app has not spoken, offer a manual reload button on the boot screen. It runs from the
-  // page's own clock (10s), not only after a frame load: a frame that never answers never fires
-  // load either. The old button was white-on-cream (invisible) and lived inside a boot screen that
-  // was taken away at 15s regardless — so a hung app ended as a white screen with no way out.
-  function ensureReloadButton() {
-    if (exiting || appLastSeen) return;
-    var boot = document.getElementById('boot');
-    if (!boot || boot.querySelector('[data-reload]')) return;
-    var btn = document.createElement('button');
-    btn.setAttribute('data-reload', '1');
-    btn.textContent = 'إعادة تحميل';
-    btn.style.cssText = 'margin-top:12px;padding:8px 16px;border-radius:8px;border:1px solid #4a2e18;background:#4a2e18;color:#fff;cursor:pointer;font-size:14px;font-weight:600';
-    btn.onclick = function () { recover(true); };
-    boot.appendChild(btn);
+  // No word from the app for a long while (a frame that hangs never fires load either): load it again by
+  // itself, with nothing to press. Long on purpose, and twice as long after each try, so a very slow
+  // connection still gets its turn instead of starting over for ever.
+  var FIRST_WAIT = 30000;
+  var stuckWait = FIRST_WAIT;
+  var stuckTimer = null;
+  var everSpoke = false; // before the first word, a slow start; after it, silence after a load is an empty page
+  function watchStuck() {
+    if (stuckTimer) clearTimeout(stuckTimer);
+    stuckTimer = setTimeout(function () { stuckTimer = null; if (!exiting && !appLastSeen) slowRetry(); }, stuckWait);
   }
-  // The page's own 10s: no word from the app by then, whoever is to blame, there is a way out.
-  setTimeout(ensureReloadButton, 10000);
+  function slowRetry() {
+    stuckWait = Math.min(stuckWait * 2, 240000);
+    recover(true);
+  }
+  watchStuck();
   // A back that Chrome takes into the frame's own history loads an empty Google page. That pop does
   // not reach this page, so watch the frame itself: no hello after a load means it is not the app.
   function onFrameLoad() {
@@ -143,9 +142,8 @@
     appOrigin = null;
     appLastSeen = 0;
     if (loadTimer) clearTimeout(loadTimer);
-    loadTimer = setTimeout(function () { loadTimer = null; if (!exiting && !appLastSeen) recover(); }, 8000);
-    // If the app still has not spoken after 10s, offer a manual reload button.
-    setTimeout(ensureReloadButton, 10000);
+    loadTimer = setTimeout(function () { loadTimer = null; if (!exiting && !appLastSeen) { if (everSpoke) recover(); else slowRetry(); } }, everSpoke ? 8000 : stuckWait * 2 / 3);
+    watchStuck(); // a frame that just loaded gets its whole wait
     bootPing();
   }
   // While the boot screen is up, ask every window inside our frame "are you there?" each second.
@@ -223,6 +221,8 @@
   // normal back path: the app still handles every back it can answer.
   function appSpoke() {
     appLastSeen = Date.now();
+    everSpoke = true;
+    stuckWait = FIRST_WAIT;
     if (backTimer) { clearTimeout(backTimer); backTimer = null; }
     if (pingTimer) { clearTimeout(pingTimer); pingTimer = null; }
     if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; }
@@ -230,8 +230,8 @@
   function recover(force) {
     if (exiting || !frame) return;
     var now = Date.now();
-    // Automatic recoveries stay rate-limited (a reload loop was a hang of its own); a tap on the
-    // reload button is a person asking on purpose, so it always goes through.
+    // Automatic recoveries stay rate-limited (a reload loop was a hang of its own); the long-silence one
+    // is already 30s apart, so it always goes through.
     if (!force && now - recoveredAt < 12000) return;
     recoveredAt = now;
     appLastSeen = 0;
@@ -250,8 +250,8 @@
       frame = fresh;
     } catch (e) { /* no frame here */ }
     // A frame that hangs never fires load, so onFrameLoad's timers never start: the boot screen
-    // stayed up with no way out. The reload button and the "are you there?" pings start here too.
-    setTimeout(ensureReloadButton, 10000);
+    // stayed up with no way out. The long-silence watch and the "are you there?" pings start here too.
+    watchStuck();
     bootPing();
   }
   function armBackWatch() {
@@ -553,12 +553,9 @@
   }
   // The opening screen above the frame goes away when the app says hello. It also used to go away
   // by itself after 15s "whatever happened" — a slow or hung app then showed nothing but the
-  // page's background: that is the white screen. Now a silent app keeps the boot screen (with the
-  // reload button on it); only an app that actually spoke hides it here.
-  setTimeout(function () {
-    if (appLastSeen) hideBoot();
-    else ensureReloadButton();
-  }, 15000);
+  // page's background: that is the white screen. Now a silent app keeps the boot screen; only an app
+  // that actually spoke hides it here.
+  setTimeout(function () { if (appLastSeen) hideBoot(); }, 15000);
 
   // A page newer than the one this phone saw last time says so while it loads, then says it is done.
   var updateNode = null;
