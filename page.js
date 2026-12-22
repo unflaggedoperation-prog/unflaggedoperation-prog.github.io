@@ -315,7 +315,9 @@
     try {
       var target = JSON.parse(text);
       if (!target || typeof target.tab !== 'string' || target.tab.length > 40) return null;
-      return { tab: target.tab, recordType: String(target.recordType || '').slice(0, 40), recordId: String(target.recordId || '').slice(0, 80), date: /^\d{4}-\d{2}-\d{2}$/.test(String(target.date || '')) ? String(target.date) : '' };
+      var ref = typeof target.ref === 'string' ? target.ref.slice(0, 40) : '';
+      var code = typeof target.code === 'string' ? target.code.replace(/[^0-9]/g, '').slice(0, 8) : '';
+      return { tab: target.tab, recordType: String(target.recordType || '').slice(0, 40), recordId: String(target.recordId || '').slice(0, 80), date: /^\d{4}-\d{2}-\d{2}$/.test(String(target.date || '')) ? String(target.date) : '', ref: ref, code: code };
     } catch (e) {
       return null;
     }
@@ -350,11 +352,78 @@
   var scanFrame = null;
   var scanId = null;
   function closeScan() {
+    clearInterval(scanWatch);
+    if (scanWait) scanWait.remove();
     if (scanFrame) scanFrame.remove();
+    scanWait = null;
     scanFrame = null;
     scanId = null;
   }
-  function openScan(mode, id) {
+  // The camera frame is black until its script draws the camera. On a bad network that script may never come, so this
+  // page watches for it: a message with «إغلاق» instead of the black screen, and «إعادة المحاولة» once it has failed.
+  var scanWait = null;
+  var scanWatch = null;
+  var SCAN_QUIET_MS = 800; // usually drawn by then: no message at all
+  var SCAN_TIMEOUT_MS = 12000;
+  function scanButton(text, testId, onClick) {
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = text;
+    button.setAttribute('data-testid', testId);
+    button.style.cssText = 'min-height:52px;min-width:200px;padding:0 20px;border:0;border-radius:14px;background:#292524;color:#fff;font:700 17px system-ui,sans-serif';
+    button.addEventListener('click', onClick);
+    return button;
+  }
+  function showScanWait(mode, id, failed) {
+    if (scanWait) scanWait.remove();
+    scanWait = document.createElement('div');
+    scanWait.id = 'uo-scan-wait';
+    scanWait.style.cssText = 'position:fixed;inset:0;z-index:31;background:#0c0a09;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;font:600 18px system-ui,sans-serif';
+    var text = document.createElement('div');
+    text.textContent = failed ? 'الكاميرا ما فتحتش' : 'جارٍ فتح الكاميرا...';
+    scanWait.appendChild(text);
+    if (failed) scanWait.appendChild(scanButton('إعادة المحاولة', 'scan-retry', function () { openScan(mode, id, true); }));
+    scanWait.appendChild(scanButton('إغلاق', 'scan-close', function () {
+      closeScan();
+      send({ type: 'scan-result', id: id, file: null });
+    }));
+    document.body.appendChild(scanWait);
+  }
+  function scanDrawn() {
+    try {
+      return Boolean(scanFrame.contentDocument.querySelector('[data-testid=scanner],[data-testid=photo-capture]'));
+    } catch (e) {
+      return false; // the browser's own error page
+    }
+  }
+  function watchScan(mode, id) {
+    var started = Date.now();
+    var loadedAt = 0;
+    var shown = ''; // '' nothing yet, 'wait', 'failed'
+    scanFrame.addEventListener('load', function () {
+      try {
+        if (scanFrame.contentWindow.location.href === 'about:blank') return; // not the camera page yet
+      } catch (e) { /* the browser's error page counts as loaded */ }
+      loadedAt = Date.now();
+    });
+    scanWatch = setInterval(function () {
+      if (scanDrawn()) { // also when it arrives late: the camera takes over from the message
+        clearInterval(scanWatch);
+        if (scanWait) scanWait.remove();
+        scanWait = null;
+        return;
+      }
+      var now = Date.now();
+      // A frame that finished loading with nothing drawn will not draw any more; no need to wait out the time.
+      var failed = now - started >= SCAN_TIMEOUT_MS || (loadedAt && now - loadedAt >= 1500);
+      var next = failed ? 'failed' : now - started >= SCAN_QUIET_MS ? 'wait' : '';
+      if (next && next !== shown) {
+        shown = next;
+        showScanWait(mode, id, failed);
+      }
+    }, 200);
+  }
+  function openScan(mode, id, again) {
     closeScan();
     if (!cameraHere() || !/^(document|photo)$/.test(mode) || typeof id !== 'string' || !/^[A-Za-z0-9_-]{4,40}$/.test(id)) {
       return send({ type: 'scan-result', id: id, noCamera: true });
@@ -365,8 +434,9 @@
     scanFrame.setAttribute('allow', 'camera');
     scanFrame.title = 'تصوير';
     scanFrame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;z-index:30;background:#0c0a09';
-    scanFrame.src = 'scan.html#' + mode + ':' + id;
+    scanFrame.src = 'scan.html' + (again ? '?retry=' + Date.now() : '') + '#' + mode + ':' + id;
     document.body.appendChild(scanFrame);
+    watchScan(mode, id);
   }
   // The camera frame answers its own page (same address, same frame): the photo is handed on to the app.
   window.addEventListener('message', function (event) {
@@ -589,6 +659,31 @@
   }
   showUpdateNotice();
 
+  // A second copy of a half-filled form (photos included), for browsers that wipe the app's own storage
+  // when it closes. Only the app asks for it, by key; nothing leaves the phone.
+  var draftDb = null;
+  function draftStore(mode, act, done) {
+    var answer = null;
+    var finish = function () { if (done) done(answer); };
+    try {
+      if (!draftDb) {
+        draftDb = new Promise(function (resolve, reject) {
+          var open = indexedDB.open('uo-page-drafts', 1);
+          open.onupgradeneeded = function () { open.result.createObjectStore('drafts'); };
+          open.onsuccess = function () { resolve(open.result); };
+          open.onerror = function () { reject(open.error); };
+        });
+      }
+      draftDb.then(function (db) {
+        var tx = db.transaction('drafts', mode);
+        var request = act(tx.objectStore('drafts'));
+        tx.oncomplete = function () { if (request) answer = request.result || null; finish(); };
+        tx.onerror = tx.onabort = finish;
+      }).catch(function () { draftDb = null; finish(); });
+    } catch (e) { draftDb = null; finish(); }
+  }
+  var DRAFT_KEY = /^(shift|receiving):[A-Za-z0-9_:.-]{1,200}$/;
+
   window.addEventListener('message', function (event) {
     if (!APP_ORIGIN.test(event.origin) || !insideOurFrame(event.source)) return;
     var data = event.data;
@@ -668,6 +763,30 @@
         try { kept = localStorage.getItem('uo_session_copy'); } catch (e) { kept = null; }
         // Only our own frame is answered (checked above), and only with a token of the right shape.
         send({ type: 'session', token: kept && /^[a-f0-9]{64}$/.test(kept) ? kept : null });
+        break;
+      case 'draft-save':
+        if (DRAFT_KEY.test(data.key) && data.value) {
+          draftStore('readwrite', function (store) {
+            // As in the app: one closing draft at a time, so old days don't pile up.
+            if (data.key.indexOf('shift:') === 0) {
+              var keys = store.getAllKeys();
+              keys.onsuccess = function () {
+                keys.result.forEach(function (k) { if (String(k).indexOf('shift:') === 0 && k !== data.key) store.delete(k); });
+              };
+            }
+            store.put(data.value, data.key);
+          });
+        }
+        break;
+      case 'draft-clear':
+        if (DRAFT_KEY.test(data.key)) draftStore('readwrite', function (store) { store.delete(data.key); });
+        break;
+      case 'draft-load':
+        if (DRAFT_KEY.test(data.key)) {
+          draftStore('readonly', function (store) { return store.get(data.key); }, function (value) {
+            send({ type: 'draft', key: data.key, value: value });
+          });
+        }
         break;
       case 'push-enable':
         enablePush(data.publicKey);
