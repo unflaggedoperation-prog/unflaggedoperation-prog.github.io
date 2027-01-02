@@ -27,7 +27,9 @@ self.addEventListener('install', function (event) {
 self.addEventListener('activate', function (event) {
   event.waitUntil(Promise.all([
     self.clients.claim(),
-    caches.keys().then(function (keys) { return Promise.all(keys.filter(function (k) { return k !== 'uo-config' && k !== SHELL; }).map(function (k) { return caches.delete(k); })); }),
+    // The fast page (/fast/) keeps its own files in uo-fast-* caches: deleting them here wiped
+    // the installed app and the new version waiting to take over, so updates never arrived.
+    caches.keys().then(function (keys) { return Promise.all(keys.filter(function (k) { return k !== 'uo-config' && k !== SHELL && k.indexOf('uo-fast-') !== 0; }).map(function (k) { return caches.delete(k); })); }),
     self.registration.navigationPreload ? self.registration.navigationPreload.disable().catch(function () {}) : null
   ]));
 });
